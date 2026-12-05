@@ -2,7 +2,7 @@
 // @id              taskbar-dock-like-vo
 // @name            TAI (taskbar as island) for Windows 11 - vo fork
 // @description     Centers and floats the taskbar as an animated dock. Fork changes are linked under Details.
-// @version         1.5.282-vo
+// @version         1.5.283-vo
 // @author          vitaliiorlov (fork of DarkionAvey)
 // @github          https://github.com/vitaliiorlov/windhawk-taskbar-centered-condensed
 // @include         explorer.exe
@@ -127,6 +127,7 @@ modify the source files in the `mod-parts` directory.
 | `TrayTaskGap` | Tray task gap | Adjust the space between the task area and the tray area. Default is 10 | Non-negative integer |
 | `TaskbarBackgroundHorizontalPadding` | Taskbar background horizontal padding | Set the horizontal padding on both sides of the taskbar background. Default is 2 | Non-negative integer |
 | `FullWidthTaskbarBackground` | Full-width taskbar background | When enabled, the taskbar background fills the entire width of the screen, similar to the default Windows behavior. Default is off | Boolean (true/false) |
+| `TaskItemsAlignment` | Task item alignment | Where the task buttons go inside the floating bar. "island" keeps the buttons packed at the bar's left edge, next to the tray. "center" centres them in the bar, the way Windows 11's "Taskbar alignment: Center" looks, while the tray stays at the bar's right end, so raising TrayTaskGap widens the bar and separates the tray from the buttons without moving them off centre. This mod always follows this setting and does not read Windows' own taskbar alignment. Default is island |  |
 | `IgnoreShowDesktopButton` | Ignore "Show Desktop" button | When enabled, the "Show Desktop" button is ignored in width calculations. Default is off | Boolean (true/false) |
 | `TaskbarCornerRadius` | Taskbar corner radius | Controls how rounded the taskbar corners appear. Default is 22 | Non-negative integer |
 | `TaskButtonCornerRadius` | Task button corner radius | Controls how rounded the corners of individual task buttons are. Default is 18 | Non-negative integer |
@@ -187,6 +188,12 @@ modify the source files in the `mod-parts` directory.
 - FullWidthTaskbarBackground: false
   $name: Full-width taskbar background
   $description: When enabled, the taskbar background fills the entire width of the screen, similar to the default Windows behavior. Default is off
+- TaskItemsAlignment: "island"
+  $name: Task item alignment
+  $description: Where the task buttons go inside the floating bar. "island" keeps the buttons packed at the bar's left edge, next to the tray. "center" centres them in the bar, the way Windows 11's "Taskbar alignment: Center" looks, while the tray stays at the bar's right end, so raising TrayTaskGap widens the bar and separates the tray from the buttons without moving them off centre. This mod always follows this setting and does not read Windows' own taskbar alignment. Default is island
+  $options:
+  - island: Buttons at the bar's left edge
+  - center: Buttons centred in the bar
 - IgnoreShowDesktopButton: false
   $name: Ignore "Show Desktop" button
   $description: When enabled, the "Show Desktop" button is ignored in width calculations. Default is off
@@ -443,6 +450,7 @@ struct ModSettings {
   uint8_t userDefinedTaskbarBorderOpacity;
   double userDefinedTaskbarBorderThickness;
   bool userDefinedFullWidthTaskbarBackground;
+  bool userDefinedCenterTaskItems;
   bool userDefinedIgnoreShowDesktopButton;
   bool userDefinedStyleTrayArea;
   bool userDefinedTrayAreaDivider;
@@ -10557,6 +10565,17 @@ void UpdateGlobalSettings() {
   auto getInt = [&](PCWSTR key) { return Wh_GetIntSetting(key); };
   auto clamp = [](int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; };
   // Booleans
+  // TaskItemsAlignment picks where the task buttons sit inside the bar: hugged
+  // to its left edge (`island`, the previous look) or centred in it (`center`,
+  // what Windows 11 shows with "Taskbar alignment: Center"). The mod always
+  // centres on this setting; it does not read Windows' own. See ApplyStyle.
+  PCWSTR taskItemsAlignment = Wh_GetStringSetting(L"TaskItemsAlignment");
+  g_settings.userDefinedCenterTaskItems =
+      !g_unloading && taskItemsAlignment &&
+      _wcsicmp(taskItemsAlignment, L"center") == 0;
+  if (taskItemsAlignment) {
+    Wh_FreeStringSetting(taskItemsAlignment);
+  }
   g_settings.userDefinedFlatTaskbarBottomCorners = (getInt(L"FlatTaskbarBottomCorners") != 0);
   g_settings.userDefinedFullWidthTaskbarBackground = (getInt(L"FullWidthTaskbarBackground") != 0) || g_unloading;
   if (g_settings.userDefinedFullWidthTaskbarBackground) g_settings.userDefinedFlatTaskbarBottomCorners = true;
@@ -10705,6 +10724,7 @@ void LogAllSettings() {
   Wh_Log(L"setting %d %s", g_settings.userDefinedTaskbarBorderOpacity, L"userDefinedTaskbarBorderOpacity");
   Wh_Log(L"setting %d %s", (int)(g_settings.userDefinedTaskbarBorderThickness * 100.0 / 10.0), L"userDefinedTaskbarBorderThickness (scaled)");
   Wh_Log(L"setting %d %s", g_settings.userDefinedFullWidthTaskbarBackground ? 1 : 0, L"userDefinedFullWidthTaskbarBackground");
+  Wh_Log(L"setting %d %s", g_settings.userDefinedCenterTaskItems ? 1 : 0, L"userDefinedCenterTaskItems");
   Wh_Log(L"setting %d %s", g_settings.userDefinedIgnoreShowDesktopButton ? 1 : 0, L"userDefinedIgnoreShowDesktopButton");
   Wh_Log(L"setting %d %s", g_settings.userDefinedStyleTrayArea ? 1 : 0, L"userDefinedStyleTrayArea");
   Wh_Log(L"setting %d %s", g_settings.userDefinedTrayAreaDivider ? 1 : 0, L"userDefinedTrayAreaDivider");
@@ -12456,9 +12476,32 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
     Wh_Log(L"Error: trayFrameWidth <= 1");
     return false;
   }
-  const float targetContentWidth = static_cast<float>(childrenWidthTaskbar + trayFrameWidth);
+  // TaskItemsAlignment. The bar keeps the floating island look - centred,
+  // rounded, TaskbarOffsetY - and its width still comes from the content: the
+  // buttons, the tray and TrayTaskGap, which trayFrameWidth already carries. In
+  // `center` mode the buttons sit in the middle of the bar and the tray at its
+  // right end, so the room the tray takes on the right is mirrored on the left
+  // - the same asymmetry Windows 11 has in "Taskbar alignment: Center". Raising
+  // TrayTaskGap then widens the bar and slides the tray away from the buttons
+  // without moving them off centre.
+  const bool centerTaskItems = g_settings.userDefinedCenterTaskItems;
+  const float minimumContentWidth =
+      static_cast<float>(childrenWidthTaskbar) + static_cast<float>(trayFrameWidth);
+  const float targetContentWidth =
+      centerTaskItems
+          ? static_cast<float>(childrenWidthTaskbar) +
+                (2.0f * static_cast<float>(trayFrameWidth))
+          : minimumContentWidth;
   const float targetContentLeft = snapPx(static_cast<float>((rootWidth - targetContentWidth) / 2.0f));
-  const float targetTrayLogicalLeft = snapPx(targetContentLeft + static_cast<float>(childrenWidthTaskbar));
+  // Centre the buttons in the bar; with the automatic width this is the same as
+  // leaving the tray's width free on the left.
+  const float taskButtonsLeft = centerTaskItems
+      ? snapPx(targetContentLeft +
+               ((targetContentWidth - static_cast<float>(childrenWidthTaskbar)) / 2.0f))
+      : targetContentLeft;
+  const float targetTrayLogicalLeft = centerTaskItems
+      ? snapPx(targetContentLeft + targetContentWidth - static_cast<float>(trayFrameWidth))
+      : snapPx(targetContentLeft + static_cast<float>(childrenWidthTaskbar));
   float targetOffsetXTray = snapPx(targetTrayLogicalLeft - static_cast<float>(rootWidth - trayFrameWidth));
   // tray animations
   auto systemTrayFrameGridVisual = winrt::Windows::UI::Xaml::Hosting::ElementCompositionPreview::GetElementVisual(systemTrayFrameGrid);
@@ -12578,7 +12621,7 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
   const double taskbarAnchorLeft = useStableStartButtonAnchor
       ? static_cast<double>(state.stableStartButtonAnchorLeft)
       : fallbackTaskbarAnchorLeft;
-  float targetTaskRootOffsetX = snapPx(targetContentLeft - static_cast<float>(taskbarAnchorLeft));
+  float targetTaskRootOffsetX = snapPx(taskButtonsLeft - static_cast<float>(taskbarAnchorLeft));
   // Fork addition: with the newer layout the tray is inside RootGrid, pinned to
   // its origin (see PinTrayFrameToRepeaterOriginTai), so the tray grid's
   // offset is relative to RootGrid, which moves by targetTaskRootOffsetX. The
@@ -12589,13 +12632,12 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
         static_cast<float>(systemTrayFrameGrid.ActualWidth()) -
         targetTaskRootOffsetX);
   }
-  float centeredTaskbarRightEdge = targetTrayLogicalLeft;
+  float centeredTaskbarRightEdge = snapPx(taskButtonsLeft + static_cast<float>(childrenWidthTaskbar));
   const float taskbarBackgroundPadding =
       static_cast<float>(g_settings.userDefinedTaskbarBackgroundHorizontalPadding);
   float targetWidth = g_unloading
       ? static_cast<float>(rootWidth)
-      : (static_cast<float>(childrenWidthTaskbar + trayFrameWidth) +
-         (taskbarBackgroundPadding * 2.0f));
+      : (targetContentWidth + (taskbarBackgroundPadding * 2.0f));
   if (targetWidth < 1) {
     Wh_Log(L"Error: targetWidth<1");
     return false;
@@ -12747,9 +12789,13 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
         targetBackgroundRightScreen,
         state);
   }
+  // The Start and Search menus follow the task buttons, not the background's
+  // left edge: in `center` mode the buttons start a tray width right of it, and
+  // in `island` mode `taskButtonsLeft` is `targetContentLeft`, so this keeps the
+  // value it had.
   const float unscaledStartButtonScreenX = useStableStartButtonAnchor
       ? snapPx(state.stableStartButtonAnchorLeft + targetTaskRootOffsetX)
-      : targetBackgroundLeftScreen;
+      : snapPx(taskButtonsLeft - taskbarBackgroundPadding);
   state.lastStartButtonXCalculated = snapPx(
       ApplyScaleToScreenX(unscaledStartButtonScreenX,
                           targetScaleCenterScreenX,
@@ -12874,9 +12920,12 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
         auto compositorWidget = widgetVisual.Compositor();
         if (compositorWidget) {
           // Widget visual is inside the RootGrid-shifted subtree, so its local
-          // target must exclude the RootGrid compositor offset. Its screen
-          // position still lands after the centered task buttons.
-          float targetOffsetXWidget = centeredTaskbarRightEdge - targetTaskRootOffsetX - 8.0f + g_settings.userDefinedTrayTaskGap;
+          // target must exclude the RootGrid compositor offset. Its slot is the
+          // leftmost part of `trayFrameWidth`, so it is placed from the tray's
+          // left edge - which is where the buttons end in either mode, centred
+          // or hugged to the bar's left edge.
+          float targetOffsetXWidget =
+              centeredTaskbarRightEdge - targetTaskRootOffsetX - 8.0f + g_settings.userDefinedTrayTaskGap;
           targetOffsetXWidget = snapPx(targetOffsetXWidget);
           float targetOffsetYWidget = snapPx(static_cast<float>(abs(g_settings.userDefinedTaskbarHeight - widgetElementVisibleHeight)));
           const bool widgetOffsetChanged =

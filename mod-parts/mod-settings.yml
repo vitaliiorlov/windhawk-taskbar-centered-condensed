@@ -33,6 +33,13 @@
   $description: When enabled, the taskbar background fills the entire width of the screen, similar to the default Windows behavior. Default is off
   $type: bool
 
+- TaskItemsAlignment: "island"
+  $name: Task item alignment
+  $description: Where the task buttons go inside the floating bar. "island" keeps the buttons packed at the bar's left edge, next to the tray. "center" centres them in the bar, the way Windows 11's "Taskbar alignment: Center" looks, while the tray stays at the bar's right end, so raising TrayTaskGap widens the bar and separates the tray from the buttons without moving them off centre. This mod always follows this setting and does not read Windows' own taskbar alignment. Default is island
+  $options:
+  - island: Buttons at the bar's left edge
+  - center: Buttons centred in the bar
+
 - IgnoreShowDesktopButton: false
   $name: Ignore "Show Desktop" button
   $description: When enabled, the "Show Desktop" button is ignored in width calculations. Default is off
