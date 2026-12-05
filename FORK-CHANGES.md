@@ -233,6 +233,16 @@ See the [README](README.md) for installing and building.
     opens or closes, so after every layout pass the fork offsets the tray
     back by that much, and the tray stays where the island needs it.
 
+    Turning the mod off now gives back Windows' taskbar background. The
+    mod's background replaces the fill of Windows' background, and on unload
+    it cleared the fill so that Windows' own would come back. That works
+    when Windows sets the fill in a template, but the new layout sets it on
+    the element itself, so the taskbar was left see-through, even with
+    **Stylize the taskbar background** off, when the mod had never replaced
+    the fill. The fork saves the fill and its opacity before replacing them
+    and on unload puts back exactly those, and leaves a fill it never
+    replaced alone.
+
 Everything else — the island auto-scaling, the WindhawkBlur engine, the
 Y-above-taskbar clamp and Notification-Center detection — is upstream's
 code, used as-is. Earlier versions of this fork carried their own

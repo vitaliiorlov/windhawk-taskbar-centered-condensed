@@ -6465,13 +6465,15 @@ void Wh_ModBeforeUninit() {
   HWND hTaskbarWnd = FindCurrentProcessTaskbarWnd();
   if (hTaskbarWnd && IsWindow(hTaskbarWnd)) {
     // Fork addition: like ApplySettings, plus the restore of the tray item's
-    // transform (see TrayItemTransformTrackerTai) in the same taskbar thread
-    // callback, so no frame is drawn between the two.
+    // transform (see TrayItemTransformTrackerTai) and of the background fill
+    // (see BackgroundFillOriginalTai) in the same taskbar thread callback, so
+    // no frame is drawn in between.
     RunFromWindowThread(
         hTaskbarWnd,
         [](void*) {
           ApplySettingsFromTaskbarThread();
           RestoreTrayItemTransformsTai();
+          RestoreBackgroundFillOriginalsTai();
         },
         nullptr);
   }
