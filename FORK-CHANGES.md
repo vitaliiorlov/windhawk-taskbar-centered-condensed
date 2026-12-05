@@ -254,6 +254,14 @@ See the [README](README.md) for installing and building.
     each time a button comes back into the row or gets a new icon, hiding
     the icon for two frames.
 
+21. **No more white strips above the island's ends.**
+    Under the island the taskbar window has a surface of its own, which is
+    see-through where it's black. White could be left in it beside the
+    island, and where the island later reached over it, it showed as white
+    strips above the island's ends, in the full window height the fork's
+    clip keeps (see 1), until Explorer was restarted. The fork now paints
+    that surface black each time a taskbar's clip changes.
+
 Everything else — the island auto-scaling, the WindhawkBlur engine, the
 Y-above-taskbar clamp and Notification-Center detection — is upstream's
 code, used as-is. Earlier versions of this fork carried their own

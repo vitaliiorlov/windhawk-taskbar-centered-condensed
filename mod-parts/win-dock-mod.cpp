@@ -3993,10 +3993,36 @@ struct OwnTaskbarRegionCallTai {
 };
 thread_local OwnTaskbarRegionCallTai g_ownTaskbarRegionCallTai{};
 
+// Fork addition. Under the XAML island the taskbar window has a surface of its
+// own: where it's black it's see-through, and anything else shows wherever the
+// XAML is see-through too. That includes the window's full height above and
+// below the island, which the region keeps for the auto-hide edge. White left
+// in that surface beside the island showed as strips above the island's ends
+// once the island reached over it, until Explorer was restarted. So each time
+// a taskbar's region changes, the surface it lets through is painted black.
+static void ClearTaskbarWindowSurfaceTai(HWND taskbarWindow) {
+  RECT windowRect{};
+  if (!GetWindowRect(taskbarWindow, &windowRect)) {
+    return;
+  }
+  // Not clipped to the child windows: the XAML island's covers the whole
+  // window, but draws nothing into this surface.
+  HDC dc = GetDCEx(taskbarWindow, nullptr, DCX_WINDOW | DCX_CACHE);
+  if (!dc) {
+    return;
+  }
+  const RECT fill{0, 0, windowRect.right - windowRect.left,
+                  windowRect.bottom - windowRect.top};
+  FillRect(dc, &fill, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+  ReleaseDC(taskbarWindow, dc);
+}
+
 static void SetOwnTaskbarWindowRegionTai(HWND taskbarWindow, HRGN region) {
   g_ownTaskbarRegionCallTai = {taskbarWindow, region, true};
   // SetWindowRgn takes ownership of region; do not DeleteObject after.
-  SetWindowRgn(taskbarWindow, region, TRUE);
+  if (SetWindowRgn(taskbarWindow, region, TRUE)) {
+    ClearTaskbarWindowSurfaceTai(taskbarWindow);
+  }
   g_ownTaskbarRegionCallTai.pending = false;
 }
 
@@ -6572,10 +6598,20 @@ BOOL WINAPI SetWindowPos_Hook(HWND hWnd, HWND hWndInsertAfter, int X, int Y, int
 using SetWindowRgn_t = decltype(&SetWindowRgn);
 SetWindowRgn_t SetWindowRgn_Original = nullptr;
 int WINAPI SetWindowRgn_Hook(HWND hWnd, HRGN hRgn, BOOL bRedraw) {
-  if (!IsOwnTaskbarRegionCallTai(hWnd, hRgn) && !g_unloading) {
+  const bool ownCall = IsOwnTaskbarRegionCallTai(hWnd, hRgn);
+  if (!ownCall && !g_unloading) {
     hRgn = FitWindowsTaskbarRegionTai(hWnd, hRgn);
   }
-  return SetWindowRgn_Original(hWnd, hRgn, bRedraw);
+  const int result = SetWindowRgn_Original(hWnd, hRgn, bRedraw);
+  // Fork addition: see ClearTaskbarWindowSurfaceTai. The mod's own calls do it
+  // themselves, also when this hook isn't set.
+  DWORD processId = 0;
+  if (result && !ownCall && hWnd &&
+      GetWindowThreadProcessId(hWnd, &processId) &&
+      processId == GetCurrentProcessId() && IsTaskbarWindowClassTai(hWnd)) {
+    ClearTaskbarWindowSurfaceTai(hWnd);
+  }
+  return result;
 }
 // Fork addition. Since 1.5.271 this fork has its own mod ID,
 // taskbar-dock-like-vo; it used to share taskbar-dock-like with the original
