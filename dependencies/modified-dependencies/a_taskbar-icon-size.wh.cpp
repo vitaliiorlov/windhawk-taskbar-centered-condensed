@@ -145,6 +145,7 @@ struct ModSettings {
   uint8_t userDefinedTaskbarBorderOpacity;
   double userDefinedTaskbarBorderThickness;
   bool userDefinedFullWidthTaskbarBackground;
+  bool userDefinedCenterTaskItems;
   int userDefinedTaskbarWidth;
   bool userDefinedIgnoreShowDesktopButton;
   bool userDefinedStyleTrayArea;
