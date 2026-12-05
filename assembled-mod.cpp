@@ -2,7 +2,7 @@
 // @id              taskbar-dock-like-vo
 // @name            TAI (taskbar as island) for Windows 11 - vo fork
 // @description     Centers and floats the taskbar as an animated dock. Fork changes are linked under Details.
-// @version         1.5.278-vo
+// @version         1.5.280-vo
 // @author          vitaliiorlov (fork of DarkionAvey)
 // @github          https://github.com/vitaliiorlov/windhawk-taskbar-centered-condensed
 // @include         explorer.exe
@@ -561,6 +561,10 @@ struct TaskbarState {
   // Fork addition: COM identity of the taskbar XAML this state was built for.
   // See GetOrCreateTaskbarState.
   uintptr_t xamlRootIdentity{0};
+  // Fork addition: the tray layout last logged for this taskbar: -1 none yet,
+  // 0 the tray beside the taskbar frame, 1 the tray in the frame's repeater.
+  // See GetTrayItemFrameTai.
+  int loggedTrayLayoutTai{-1};
 };
 struct TaskbarFlyoutStateSnapshot {
   float lastStartButtonXCalculated{0.0f};
@@ -6954,6 +6958,105 @@ Media::Brush CreateSolidBackgroundBrushFromSetting(ParsedWindhawkColorSetting co
   solidBrush.Color(setting.color);
   return solidBrush;
 }
+// Fork addition: the fill and opacity Windows had on BackgroundFill before the
+// mod first replaced them, kept per taskbar so that turning the mod off puts
+// back exactly those values. Upstream cleared the values instead, which only
+// brings back a value from a style or template; with the newer taskbar layout
+// (see GetTrayItemFrameTai) Windows sets the fill on the element itself, so
+// clearing it left the taskbar without a background, even when the mod had
+// never replaced the fill. Only used on the taskbar thread, which all taskbars
+// share.
+struct BackgroundFillOriginalTai {
+  winrt::weak_ref<winrt::Windows::UI::Xaml::Shapes::Rectangle> rectangle;
+  // ReadLocalValue results: DependencyProperty::UnsetValue() when Windows had
+  // no value on the element itself.
+  winrt::Windows::Foundation::IInspectable fill{nullptr};
+  winrt::Windows::Foundation::IInspectable opacity{nullptr};
+  // The fill the mod set last, to tell when Windows has replaced it since.
+  uintptr_t modFillIdentity = 0;
+  // Put back already; kept so that clearing again leaves Windows' values.
+  bool restored = false;
+};
+[[clang::no_destroy]] std::optional<std::vector<BackgroundFillOriginalTai>>
+    g_backgroundFillOriginalsTai{std::in_place};
+uintptr_t ObjectIdentityTai(winrt::Windows::Foundation::IInspectable const& object) {
+  if (!object) return 0;
+  return reinterpret_cast<uintptr_t>(
+      winrt::get_abi(object.try_as<winrt::Windows::Foundation::IUnknown>()));
+}
+std::wstring DescribeLocalValueTai(winrt::Windows::Foundation::IInspectable const& value) {
+  if (value == DependencyProperty::UnsetValue()) return L"none";
+  if (!value) return L"null";
+  if (auto number = value.try_as<winrt::Windows::Foundation::IReference<double>>()) {
+    return std::to_wstring(number.Value());
+  }
+  return std::wstring(winrt::get_class_name(value));
+}
+BackgroundFillOriginalTai* FindBackgroundFillOriginalTai(
+    winrt::Windows::UI::Xaml::Shapes::Rectangle const& rectangle) {
+  if (!g_backgroundFillOriginalsTai) return nullptr;
+  for (auto& original : *g_backgroundFillOriginalsTai) {
+    if (original.rectangle.get() == rectangle) return &original;
+  }
+  return nullptr;
+}
+// Call before the mod sets its own fill or opacity. Returns false if the
+// values couldn't be saved; the mod then leaves the fill alone.
+bool RememberBackgroundFillOriginalTai(
+    winrt::Windows::UI::Xaml::Shapes::Rectangle const& rectangle) {
+  if (!g_backgroundFillOriginalsTai) return false;
+  auto& originals = *g_backgroundFillOriginalsTai;
+  originals.erase(
+      std::remove_if(originals.begin(), originals.end(),
+                     [](BackgroundFillOriginalTai const& original) {
+                       return !original.rectangle.get();
+                     }),
+      originals.end());
+  auto fill = rectangle.ReadLocalValue(
+      winrt::Windows::UI::Xaml::Shapes::Shape::FillProperty());
+  auto* original = FindBackgroundFillOriginalTai(rectangle);
+  if (original && !original->restored) {
+    if (ObjectIdentityTai(fill) != original->modFillIdentity) {
+      original->fill = fill;
+      Wh_Log(L"[BackgroundFill] Windows replaced the fill; saved it again: %s",
+             DescribeLocalValueTai(fill).c_str());
+    }
+    return true;
+  }
+  if (!original) {
+    originals.emplace_back();
+    original = &originals.back();
+    original->rectangle = winrt::make_weak(rectangle);
+  }
+  original->fill = fill;
+  original->opacity = rectangle.ReadLocalValue(UIElement::OpacityProperty());
+  original->modFillIdentity = 0;
+  original->restored = false;
+  Wh_Log(L"[BackgroundFill] saved the stock fill (%s) and opacity (%s)",
+         DescribeLocalValueTai(original->fill).c_str(),
+         DescribeLocalValueTai(original->opacity).c_str());
+  return true;
+}
+void NoteBackgroundFillSetByModTai(
+    winrt::Windows::UI::Xaml::Shapes::Rectangle const& rectangle) {
+  if (auto* original = FindBackgroundFillOriginalTai(rectangle)) {
+    original->modFillIdentity = ObjectIdentityTai(rectangle.ReadLocalValue(
+        winrt::Windows::UI::Xaml::Shapes::Shape::FillProperty()));
+  }
+}
+void RestoreLocalValueTai(DependencyObject const& object,
+                          DependencyProperty const& property,
+                          winrt::Windows::Foundation::IInspectable const& value) {
+  if (value == DependencyProperty::UnsetValue()) {
+    object.ClearValue(property);
+    return;
+  }
+  try {
+    object.SetValue(property, value);
+  } catch (...) {
+    object.ClearValue(property);
+  }
+}
 void ClearWindhawkBlurFromBackgroundFill(FrameworkElement const& backgroundFillChild) {
   if (!backgroundFillChild) return;
   auto rectangle = backgroundFillChild.try_as<winrt::Windows::UI::Xaml::Shapes::Rectangle>();
@@ -6961,20 +7064,53 @@ void ClearWindhawkBlurFromBackgroundFill(FrameworkElement const& backgroundFillC
     return;
   }
   try {
+    // Fork addition: see BackgroundFillOriginalTai. Nothing to undo when the
+    // mod never set this fill or has already put Windows' values back.
+    auto* original = FindBackgroundFillOriginalTai(rectangle);
+    if (!original || original->restored) {
+      return;
+    }
     // Do not leave a mod-implemented XamlCompositionBrushBase attached to
     // Explorer's XAML tree while Windhawk unloads/reloads this DLL.
     // Otherwise Explorer can later call into the old brush object's vtable after
     // the module that implemented it has been unloaded.
     auto oldFill = rectangle.Fill();
     rectangle.Fill(Media::Brush{nullptr});
-    rectangle.ClearValue(winrt::Windows::UI::Xaml::Shapes::Shape::FillProperty());
-    rectangle.ClearValue(UIElement::OpacityProperty());
+    RestoreLocalValueTai(rectangle,
+                         winrt::Windows::UI::Xaml::Shapes::Shape::FillProperty(),
+                         original->fill);
+    RestoreLocalValueTai(rectangle, UIElement::OpacityProperty(),
+                         original->opacity);
+    original->restored = true;
+    original->modFillIdentity = 0;
+    Wh_Log(L"[BackgroundFill] put back the stock fill (%s) and opacity (%s)",
+           DescribeLocalValueTai(original->fill).c_str(),
+           DescribeLocalValueTai(original->opacity).c_str());
     oldFill = nullptr;
   } catch (winrt::hresult_error const& ex) {
     Wh_Log(L"WindhawkBlur cleanup failed %08X: %s", ex.code(), ex.message().c_str());
   } catch (...) {
     Wh_Log(L"WindhawkBlur cleanup failed: %08X", winrt::to_hresult());
   }
+}
+// Fork addition: on unload, after the last style pass, puts back the fill of
+// any taskbar that pass didn't reach (see BackgroundFillOriginalTai) and
+// releases the saved values while still on the taskbar thread.
+void RestoreBackgroundFillOriginalsTai() {
+  if (!g_backgroundFillOriginalsTai) return;
+  std::vector<winrt::weak_ref<winrt::Windows::UI::Xaml::Shapes::Rectangle>> rectangles;
+  for (auto const& original : *g_backgroundFillOriginalsTai) {
+    rectangles.push_back(original.rectangle);
+  }
+  for (auto const& weakRectangle : rectangles) {
+    try {
+      if (auto rectangle = weakRectangle.get()) {
+        ClearWindhawkBlurFromBackgroundFill(rectangle);
+      }
+    } catch (...) {
+    }
+  }
+  g_backgroundFillOriginalsTai.reset();
 }
 bool ApplyWindhawkBlurToBackgroundFill(FrameworkElement const& backgroundFillChild) {
   if (!backgroundFillChild) return false;
@@ -6988,6 +7124,17 @@ bool ApplyWindhawkBlurToBackgroundFill(FrameworkElement const& backgroundFillChi
     ClearWindhawkBlurFromBackgroundFill(backgroundFillChild);
     return false;
   }
+  // Fork addition: see BackgroundFillOriginalTai. Without the saved values
+  // the mod couldn't put the fill back, so it leaves the fill alone.
+  bool rememberedOriginal = false;
+  try {
+    rememberedOriginal = RememberBackgroundFillOriginalTai(rectangle);
+  } catch (...) {
+    Wh_Log(L"[BackgroundFill] saving the stock fill failed: %08X", winrt::to_hresult());
+  }
+  if (!rememberedOriginal) {
+    return false;
+  }
   const float backgroundOpacity = std::clamp(g_settings.userDefinedTaskbarBackgroundOpacity / 100.0f, 0.0f, 1.0f);
   rectangle.Opacity(backgroundOpacity);
   auto fallbackSetting = ParseWindhawkColorSetting(
@@ -6998,6 +7145,9 @@ bool ApplyWindhawkBlurToBackgroundFill(FrameworkElement const& backgroundFillChi
     auto oldFill = rectangle.Fill();
     rectangle.Fill(Media::Brush{nullptr});
     oldFill = nullptr;
+    // Fork addition: noted after each change of the fill, so a failure below
+    // isn't taken for Windows replacing it (see BackgroundFillOriginalTai).
+    NoteBackgroundFillSetByModTai(rectangle);
     if (useSolidBackground) {
       rectangle.Fill(CreateSolidBackgroundBrushFromSetting(fallbackSetting));
     } else {
@@ -7023,6 +7173,7 @@ bool ApplyWindhawkBlurToBackgroundFill(FrameworkElement const& backgroundFillChi
           winrt::hstring(fallbackSetting.themeResourceKey));
       rectangle.Fill(blurBrush);
     }
+    NoteBackgroundFillSetByModTai(rectangle);
     return true;
   } catch (winrt::hresult_error const& ex) {
     Wh_Log(L"WindhawkBlur failed %08X: %s", ex.code(), ex.message().c_str());
@@ -7056,6 +7207,8 @@ bool ApplyWindhawkBlurToBackgroundFill(FrameworkElement const& backgroundFillChi
 #include <windhawk_api.h>
 #include <windhawk_utils.h>
 #include <functional>
+#include <list>
+#include <optional>
 #undef GetCurrentTime
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -8903,6 +9056,241 @@ bool ApplyTaskbarButtonSizeToElement(FrameworkElement const& child,
   }
   return changed;
 }
+// Fork addition. On newer Windows 11 builds (upstream issue #40) the system
+// tray is no longer a sibling of Taskbar.TaskbarFrame in the XAML root. The
+// root content is the TaskbarFrame itself, and SystemTray.SystemTrayFrame is
+// the content of a Taskbar.TaskbarExtensionElement in TaskbarFrameRepeater: an
+// item laid out at the right end of the task buttons' row. Search is an
+// extension element too, with other content. m417z's taskbar-on-top 1.3.1 and
+// taskbar-vertical 1.5.1 tell the two layouts apart the same way. Returns the
+// SystemTrayFrame when element is the tray's item, else null.
+FrameworkElement GetTrayItemFrameTai(FrameworkElement const& element,
+                                     winrt::hstring const& className) {
+  if (!element || className != L"Taskbar.TaskbarExtensionElement") {
+    return nullptr;
+  }
+  try {
+    auto contentControl = element.try_as<Controls::ContentControl>();
+    auto content = contentControl
+        ? contentControl.Content().try_as<FrameworkElement>()
+        : nullptr;
+    if (content &&
+        winrt::get_class_name(content) == L"SystemTray.SystemTrayFrame") {
+      return content;
+    }
+  } catch (...) {
+  }
+  return nullptr;
+}
+// Fork addition: the tray's item in TaskbarFrameRepeater, or null with the
+// older layout. See GetTrayItemFrameTai. Its SystemTrayFrame goes to
+// *trayFrame when that is given.
+FrameworkElement FindTrayItemTai(FrameworkElement const& taskbarFrameRepeater,
+                                 FrameworkElement* trayFrame) {
+  FrameworkElement itemFrame = nullptr;
+  FrameworkElement trayItem = nullptr;
+  if (taskbarFrameRepeater) {
+    trayItem = EnumChildElements(
+        taskbarFrameRepeater, [&itemFrame](FrameworkElement child) {
+          itemFrame = GetTrayItemFrameTai(child, winrt::get_class_name(child));
+          return itemFrame != nullptr;
+        });
+  }
+  if (trayFrame) {
+    *trayFrame = trayItem ? itemFrame : nullptr;
+  }
+  return trayItem;
+}
+// Fork addition: see GetTrayItemFrameTai. The tray's item is laid out at the
+// right end of TaskbarFrameRepeater, and the fork widens the repeater to its
+// virtual surface, so the item's layout x changes each time the surface does,
+// e.g. when a window opens or closes. The SystemTrayFrame's visual is offset
+// back by that x after every layout pass, which pins the tray to the
+// repeater's origin, and ApplyStyle positions the tray grid from there. Sums
+// layout offsets only, never visual ones, so it doesn't feed on what it sets.
+bool PinTrayFrameToRepeaterOriginTai(
+    FrameworkElement const& trayFrame,
+    FrameworkElement const& taskbarFrameRepeater,
+    float* movedByX) {
+  if (movedByX) {
+    *movedByX = 0.0f;
+  }
+  if (!trayFrame || !taskbarFrameRepeater) {
+    return false;
+  }
+  float layoutX = 0.0f;
+  auto element = Media::VisualTreeHelper::GetParent(trayFrame)
+                     .try_as<FrameworkElement>();
+  for (int depth = 0; element && depth < 8; depth++) {
+    if (element == taskbarFrameRepeater) {
+      if (!std::isfinite(layoutX)) {
+        return false;
+      }
+      auto visual = winrt::Windows::UI::Xaml::Hosting::
+          ElementCompositionPreview::GetElementVisual(trayFrame);
+      const auto offset = visual.Offset();
+      if (std::abs(offset.x + layoutX) > 0.01f) {
+        Wh_Log(L"[TrayLayout] tray frame x %.2f -> %.2f", offset.x, -layoutX);
+        visual.Offset({-layoutX, offset.y, offset.z});
+        if (movedByX) {
+          *movedByX = -layoutX - offset.x;
+        }
+      }
+      return true;
+    }
+    layoutX += element.ActualOffset().x;
+    element = Media::VisualTreeHelper::GetParent(element)
+                  .try_as<FrameworkElement>();
+  }
+  return false;
+}
+// Fork addition: see GetTrayItemFrameTai. Windows makes the transform of the
+// tray's item relative to the taskbar frame whenever the item is prepared, so
+// the tray would skip RootGrid's offset and scale, which move and shrink the
+// island. Like m417z's taskbar-on-top 1.3.1, the item's ParentForTransform is
+// cleared after each layout pass and restored on unload. The same pass pins
+// the tray frame, see PinTrayFrameToRepeaterOriginTai.
+struct TrayItemTransformTrackerTai {
+  winrt::weak_ref<FrameworkElement> taskbarFrame;
+  winrt::impl::event_revoker<
+      IFrameworkElement,
+      &winrt::impl::abi<IFrameworkElement>::type::remove_LayoutUpdated>
+      layoutUpdatedRevoker;
+  // What Windows had set, put back on unload.
+  winrt::Windows::UI::Composition::Visual originalParentForTransform{nullptr};
+  bool pinned{false};
+};
+// Only accessed from the taskbar thread, which is also where it's released on
+// unload, rather than by a destructor at process exit.
+[[clang::no_destroy]] std::optional<std::list<TrayItemTransformTrackerTai>>
+    g_trayItemTransformTrackersTai{std::in_place};
+FrameworkElement FindTrayItemOfTaskbarFrameTai(
+    FrameworkElement const& taskbarFrame,
+    FrameworkElement* taskbarFrameRepeater,
+    FrameworkElement* trayFrame) {
+  FrameworkElement child = taskbarFrame;
+  if (!child || !(child = FindChildByName(child, L"RootGrid")) ||
+      !(child = FindChildByName(child, L"TaskbarFrameRepeater"))) {
+    return nullptr;
+  }
+  if (taskbarFrameRepeater) {
+    *taskbarFrameRepeater = child;
+  }
+  return FindTrayItemTai(child, trayFrame);
+}
+// Returns whether the tray frame is pinned.
+bool UpdateTrayItemTransformTai(TrayItemTransformTrackerTai& tracker,
+                                FrameworkElement const& taskbarFrame) {
+  FrameworkElement taskbarFrameRepeater = nullptr;
+  FrameworkElement trayFrame = nullptr;
+  auto trayItem = FindTrayItemOfTaskbarFrameTai(
+      taskbarFrame, &taskbarFrameRepeater, &trayFrame);
+  if (!trayItem) {
+    return false;
+  }
+  auto visual = winrt::Windows::UI::Xaml::Hosting::ElementCompositionPreview::
+      GetElementVisual(trayItem);
+  if (auto parentForTransform = visual.ParentForTransform()) {
+    if (!tracker.originalParentForTransform) {
+      tracker.originalParentForTransform = parentForTransform;
+      Wh_Log(L"[TrayLayout] tray item implicit animations: %s",
+             visual.ImplicitAnimations() ? L"yes" : L"none");
+    }
+    visual.ParentForTransform(nullptr);
+    Wh_Log(L"[TrayLayout] cleared the tray item's ParentForTransform");
+  }
+  float movedByX = 0.0f;
+  if (!PinTrayFrameToRepeaterOriginTai(trayFrame, taskbarFrameRepeater,
+                                       &movedByX)) {
+    return false;
+  }
+  // The first pin moves the tray away from where Windows drew it. Move the
+  // tray grid back by as much, so that ApplyStyle's first tray animation
+  // starts from there, as it does with the older layout.
+  if (!tracker.pinned) {
+    tracker.pinned = true;
+    if (movedByX != 0.0f) {
+      if (auto grid = FindChildByName(trayFrame, L"SystemTrayFrameGrid")) {
+        auto gridVisual = winrt::Windows::UI::Xaml::Hosting::
+            ElementCompositionPreview::GetElementVisual(grid);
+        const auto gridOffset = gridVisual.Offset();
+        gridVisual.Offset(
+            {gridOffset.x - movedByX, gridOffset.y, gridOffset.z});
+      }
+    }
+  }
+  return true;
+}
+// Returns whether the tray frame is pinned.
+bool TrackTrayItemTransformTai(FrameworkElement const& taskbarFrame) {
+  if (!g_trayItemTransformTrackersTai || !taskbarFrame) {
+    return false;
+  }
+  auto& trackers = *g_trayItemTransformTrackersTai;
+  trackers.remove_if(
+      [](auto const& tracker) { return !tracker.taskbarFrame.get(); });
+  for (auto& tracker : trackers) {
+    if (tracker.taskbarFrame.get() == taskbarFrame) {
+      return UpdateTrayItemTransformTai(tracker, taskbarFrame);
+    }
+  }
+  // List elements keep their address, and erasing one revokes its handler.
+  auto& tracker = trackers.emplace_back();
+  tracker.taskbarFrame = winrt::make_weak(taskbarFrame);
+  tracker.layoutUpdatedRevoker = taskbarFrame.LayoutUpdated(
+      winrt::auto_revoke_t{},
+      [trackerPtr = &tracker](
+          winrt::Windows::Foundation::IInspectable const&,
+          winrt::Windows::Foundation::IInspectable const&) {
+        if (g_unloading) {
+          return;
+        }
+        try {
+          if (auto frame = trackerPtr->taskbarFrame.get()) {
+            UpdateTrayItemTransformTai(*trackerPtr, frame);
+          }
+        } catch (...) {
+          HRESULT hr = winrt::to_hresult();
+          Wh_Log(L"[TrayLayout] LayoutUpdated error %08X", hr);
+        }
+      });
+  return UpdateTrayItemTransformTai(tracker, taskbarFrame);
+}
+// Revokes the LayoutUpdated handlers, so it has to run on the taskbar thread.
+void RestoreTrayItemTransformsTai() {
+  if (!g_trayItemTransformTrackersTai) {
+    return;
+  }
+  for (auto& tracker : *g_trayItemTransformTrackersTai) {
+    tracker.layoutUpdatedRevoker.revoke();
+    auto taskbarFrame = tracker.taskbarFrame.get();
+    if (!taskbarFrame) {
+      continue;
+    }
+    try {
+      FrameworkElement trayFrame = nullptr;
+      auto trayItem =
+          FindTrayItemOfTaskbarFrameTai(taskbarFrame, nullptr, &trayFrame);
+      if (!trayItem) {
+        continue;
+      }
+      if (tracker.originalParentForTransform) {
+        winrt::Windows::UI::Xaml::Hosting::ElementCompositionPreview::
+            GetElementVisual(trayItem)
+                .ParentForTransform(tracker.originalParentForTransform);
+      }
+      // Back to where layout puts it.
+      auto frameVisual = winrt::Windows::UI::Xaml::Hosting::
+          ElementCompositionPreview::GetElementVisual(trayFrame);
+      const auto offset = frameVisual.Offset();
+      frameVisual.Offset({trayFrame.ActualOffset().x, offset.y, offset.z});
+    } catch (...) {
+      HRESULT hr = winrt::to_hresult();
+      Wh_Log(L"[TrayLayout] restore error %08X", hr);
+    }
+  }
+  g_trayItemTransformTrackersTai.reset();
+}
 struct ChildLayoutObservationTai {
   FrameworkElement element{nullptr};
   winrt::hstring className;
@@ -8940,6 +9328,13 @@ ChildrenLayoutMeasurementTai CaptureChildrenLayoutTai(
       continue;
     }
     observation.className = winrt::get_class_name(observation.element);
+    // Fork addition: see GetTrayItemFrameTai. The tray's item is not a task
+    // button. Leaving it out keeps the task width, the virtual surface and the
+    // button styling as they were when the tray was outside the repeater.
+    if (GetTrayItemFrameTai(observation.element, observation.className)) {
+      measurement.visualChildCount--;
+      continue;
+    }
     observation.isStartButton =
         IsStartButtonElement(observation.element, observation.className);
     if (observation.className != L"Taskbar.AugmentedEntryPointButton") {
@@ -9431,7 +9826,8 @@ bool SetVirtualLayoutWidth(FrameworkElement const& element, double width) {
 double CalculateDynamicTaskbarVirtualSurfaceWidth(int visualChildCount,
                                                   double capturedContentWidth,
                                                   double rootWidth,
-                                                  double rasterizationScale) {
+                                                  double rasterizationScale,
+                                                  double trayItemWidth) {
   if (g_unloading ||
       !std::isfinite(rootWidth) ||
       rootWidth <= 0.0 ||
@@ -9451,7 +9847,17 @@ double CalculateDynamicTaskbarVirtualSurfaceWidth(int visualChildCount,
       std::max(measuredContentWidth, childCountEstimate);
   // Keep one monitor width free so ItemsRepeater can realize newly added or
   // previously overflowed buttons on subsequent layout passes.
-  const double requestedVirtualWidth = requiredContentWidth + rootWidth;
+  double freeWidth = rootWidth;
+  // Fork addition: with the newer layout the tray is an item at the right end
+  // of the repeater (see GetTrayItemFrameTai), while the buttons stay centered
+  // on its full width, so half the free width has to fit the tray and a button
+  // or the buttons would be pushed off center. Only adds width when the tray
+  // is that wide, e.g. a narrow portrait monitor, so the buttons' layout
+  // doesn't move each time the tray's width changes.
+  if (std::isfinite(trayItemWidth) && trayItemWidth > 0.0) {
+    freeWidth = std::max(freeWidth, 2.0 * (trayItemWidth + buttonSize));
+  }
+  const double requestedVirtualWidth = requiredContentWidth + freeWidth;
   // Packed HSHELL_GETMINRECT coordinates use signed 16-bit components. Limit
   // the virtual surface to half that physical span so centering and scaling
   // retain coordinate headroom on either side of the island.
@@ -10578,17 +10984,15 @@ static FrameworkElement FindLanguageIndicatorTai(
   return nullptr;
 }
 // Grid-local coordinates never include SystemTrayFrameGrid's own composition
-// transform, so replay the one ApplyStyle gives it: the arranged position,
-// plus the Offset the tray animation targets, then the island scale about the
-// grid visual's CenterPoint. trayFrame sits directly in the XAML root and the
-// grid directly in trayFrame, so their ActualOffsets add up to the grid's
-// arranged position in the root.
+// transform, so replay the one ApplyStyle gives it: gridLeftScreenX is where
+// the grid's left edge lands with the Offset the tray animation targets, and
+// the island scale is applied about scaleCenterScreenX. ApplyStyle works both
+// out for the layout in use, see GetTrayItemFrameTai.
 static void RecordLanguageIndicatorCenterTai(
     std::wstring const& monitorName,
-    FrameworkElement const& trayFrame,
     FrameworkElement const& systemTrayFrameGrid,
-    float targetOffsetXTray,
-    float trayScaleCenterLocalX,
+    float gridLeftScreenX,
+    float scaleCenterScreenX,
     float targetTaskbarIslandScale) {
   std::optional<float> centerXDip;
   if (!g_unloading) {
@@ -10600,12 +11004,9 @@ static void RecordLanguageIndicatorCenterTai(
               indicator.TransformToVisual(systemTrayFrameGrid)
                   .TransformPoint({width / 2.0f, 0.0f})
                   .X;
-          const float gridVisualLeft = trayFrame.ActualOffset().x +
-                                       systemTrayFrameGrid.ActualOffset().x +
-                                       targetOffsetXTray;
           const float center = ApplyScaleToScreenX(
-              gridVisualLeft + localCenterX,
-              gridVisualLeft + trayScaleCenterLocalX,
+              gridLeftScreenX + localCenterX,
+              scaleCenterScreenX,
               targetTaskbarIslandScale);
           if (std::isfinite(center)) {
             centerXDip = center;
@@ -11451,7 +11852,13 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
   auto snapPx = [rasterizationScale](float value) -> float {
     return SnapToPhysicalPixel(value, rasterizationScale);
   };
-  auto taskFrame = FindChildByClassName(xamlRootContent, L"Taskbar.TaskbarFrame");
+  // Fork addition: on newer builds the XAML root content is the taskbar frame
+  // itself. See GetTrayItemFrameTai.
+  const bool rootIsTaskFrame =
+      winrt::get_class_name(xamlRootContent) == L"Taskbar.TaskbarFrame";
+  auto taskFrame = rootIsTaskFrame
+      ? xamlRootContent
+      : FindChildByClassName(xamlRootContent, L"Taskbar.TaskbarFrame");
   if (!taskFrame) {
     Wh_Log(L"Failed to find Taskbar.TaskbarFrame");
     return false;
@@ -11482,9 +11889,33 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
     Wh_Log(L"Failed to find TaskbarFrameRepeater in rootGridTaskBar");
     return false;
   }
-  auto trayFrame = FindChildByClassName(xamlRootContent, L"SystemTray.SystemTrayFrame");
+  // Fork addition: see GetTrayItemFrameTai. With the newer layout the tray is
+  // an item of TaskbarFrameRepeater, trayItem below.
+  FrameworkElement trayFrame = rootIsTaskFrame
+      ? nullptr
+      : FindChildByClassName(xamlRootContent, L"SystemTray.SystemTrayFrame");
+  FrameworkElement trayItem = nullptr;
+  if (!trayFrame) {
+    trayItem = FindTrayItemTai(taskbarFrameRepeater, &trayFrame);
+  }
   if (!trayFrame) {
     Wh_Log(L"Failed to find SystemTray.SystemTrayFrame");
+    return false;
+  }
+  const bool trayInTaskbarFrame = trayItem != nullptr;
+  if (state.loggedTrayLayoutTai != (trayInTaskbarFrame ? 1 : 0)) {
+    state.loggedTrayLayoutTai = trayInTaskbarFrame ? 1 : 0;
+    Wh_Log(L"[TrayLayout] %s: %s",
+           monitorName.c_str(),
+           trayInTaskbarFrame
+               ? L"tray is an item of TaskbarFrameRepeater"
+               : L"tray is beside Taskbar.TaskbarFrame");
+  }
+  // The tray grid is placed from the pinned frame's origin below, so don't go
+  // on without it.
+  if (trayInTaskbarFrame && !g_unloading &&
+      !TrackTrayItemTransformTai(taskFrame)) {
+    Wh_Log(L"[TrayLayout] Failed to pin the tray frame");
     return false;
   }
   auto systemTrayFrameGrid = FindChildByName(trayFrame, L"SystemTrayFrameGrid");
@@ -11571,7 +12002,8 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
             taskbarChildrenMeasurement.visualChildCount,
             taskbarChildrenMeasurement.capturedContentWidth,
             rootWidth,
-            rasterizationScale);
+            rasterizationScale,
+            trayItem ? trayItem.ActualWidth() : 0.0);
   const bool useVirtualTaskbarSurface =
       !g_unloading &&
       std::isfinite(taskbarVirtualSurfaceWidth) &&
@@ -11674,11 +12106,15 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
   trayFrame.Clip(nullptr);
     DisableElementClip(systemTrayFrameGrid);
   DisableClipForAncestorChain(systemTrayFrameGrid);
-  auto trayHorizontalAlignmentRef = trayFrame
-      .GetValue(FrameworkElement::HorizontalAlignmentProperty())
-      .try_as<winrt::Windows::Foundation::IReference<HorizontalAlignment>>();
-  if (trayHorizontalAlignmentRef && trayHorizontalAlignmentRef.Value() == HorizontalAlignment::Center) {
-    trayFrame.SetValue(FrameworkElement::HorizontalAlignmentProperty(), winrt::box_value(HorizontalAlignment::Right));
+  // Fork addition: only with the older layout, where the tray frame is placed
+  // in the XAML root. See GetTrayItemFrameTai.
+  if (!trayInTaskbarFrame) {
+    auto trayHorizontalAlignmentRef = trayFrame
+        .GetValue(FrameworkElement::HorizontalAlignmentProperty())
+        .try_as<winrt::Windows::Foundation::IReference<HorizontalAlignment>>();
+    if (trayHorizontalAlignmentRef && trayHorizontalAlignmentRef.Value() == HorizontalAlignment::Center) {
+      trayFrame.SetValue(FrameworkElement::HorizontalAlignmentProperty(), winrt::box_value(HorizontalAlignment::Right));
+    }
   }
   // Fork addition. TaskbarFrame and SystemTrayFrame are siblings in the same
   // XAML root grid, and TaskbarOffsetY makes that root 2*TaskbarOffsetY taller
@@ -11692,7 +12128,9 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
   // the height writes below, because those only run when dimensions are
   // invalidated while SystemTrayFrame_Height_Hook rewrites the tray frame on
   // every SystemTrayController::UpdateFrameSize; asserting it on every pass is
-  // what stops the misalignment from returning after an Explorer restart.
+  // what stops the misalignment from returning after an Explorer restart. The
+  // newer layout (see GetTrayItemFrameTai) puts the tray frame in an item of
+  // TaskbarFrameRepeater instead, and the pin is kept there too.
   if (g_unloading) {
     trayFrame.ClearValue(FrameworkElement::VerticalAlignmentProperty());
   } else {
@@ -11861,6 +12299,16 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
       ? static_cast<double>(state.stableStartButtonAnchorLeft)
       : fallbackTaskbarAnchorLeft;
   float targetTaskRootOffsetX = snapPx(targetContentLeft - static_cast<float>(taskbarAnchorLeft));
+  // Fork addition: with the newer layout the tray is inside RootGrid, pinned to
+  // its origin (see PinTrayFrameToRepeaterOriginTai), so the tray grid's
+  // offset is relative to RootGrid, which moves by targetTaskRootOffsetX. The
+  // grid's right edge lands where the older layout's formula above puts it.
+  if (trayInTaskbarFrame) {
+    targetOffsetXTray = snapPx(
+        targetTrayLogicalLeft + static_cast<float>(trayFrameWidth) -
+        static_cast<float>(systemTrayFrameGrid.ActualWidth()) -
+        targetTaskRootOffsetX);
+  }
   float centeredTaskbarRightEdge = targetTrayLogicalLeft;
   const float taskbarBackgroundPadding =
       static_cast<float>(g_settings.userDefinedTaskbarBackgroundHorizontalPadding);
@@ -12079,8 +12527,10 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
                                  rootGridScaleCenterLocalY,
                                  0.001f,
                                  !g_unloading);
+  // Fork addition: with the newer layout the tray is inside RootGrid and
+  // shrinks with it. See GetTrayItemFrameTai.
   SetVisualScaleCenterAndAnimate(systemTrayFrameGridVisual,
-                                 targetTaskbarIslandScale,
+                                 trayInTaskbarFrame ? 1.0f : targetTaskbarIslandScale,
                                  trayScaleCenterLocalX,
                                  trayScaleCenterLocalY,
                                  0.001f,
@@ -12193,9 +12643,19 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
     Wh_SetIntValue((L"lastLeftMostEdgeTray_" + monitorName).c_str(), static_cast<int>(leftMostEdgeTray));
   }
   // Fork addition: see g_languageIndicatorCentersXDip.
-  RecordLanguageIndicatorCenterTai(monitorName, trayFrame, systemTrayFrameGrid,
-                                   targetOffsetXTray, trayScaleCenterLocalX,
-                                   targetTaskbarIslandScale);
+  // With the newer layout the grid sits at RootGrid's origin plus its offset,
+  // and RootGrid scales about targetScaleCenterScreenX. See
+  // PinTrayFrameToRepeaterOriginTai.
+  const float trayGridLeftScreenX = trayInTaskbarFrame
+      ? targetTaskRootOffsetX + targetOffsetXTray
+      : static_cast<float>(trayFrame.ActualOffset().x +
+                           systemTrayFrameGrid.ActualOffset().x) +
+            targetOffsetXTray;
+  RecordLanguageIndicatorCenterTai(
+      monitorName, systemTrayFrameGrid, trayGridLeftScreenX,
+      trayInTaskbarFrame ? targetScaleCenterScreenX
+                         : trayGridLeftScreenX + trayScaleCenterLocalX,
+      targetTaskbarIslandScale);
   const auto targetHeightPrelim = (!g_settings.userDefinedFullWidthTaskbarBackground ? g_settings.userDefinedTaskbarHeight : xamlRootContent.ActualHeight());
   if (!g_unloading && targetHeightPrelim <= 0) {
     Wh_Log(L"Error: targetHeightPrelim<=0");
@@ -12785,8 +13245,19 @@ void Wh_ModBeforeUninit() {
   Wh_ModBeforeUninitStartButtonPosition();
   RefreshSettings();
   HWND hTaskbarWnd = FindCurrentProcessTaskbarWnd();
-  if (hTaskbarWnd) {
-    ApplySettings(hTaskbarWnd);
+  if (hTaskbarWnd && IsWindow(hTaskbarWnd)) {
+    // Fork addition: like ApplySettings, plus the restore of the tray item's
+    // transform (see TrayItemTransformTrackerTai) and of the background fill
+    // (see BackgroundFillOriginalTai) in the same taskbar thread callback, so
+    // no frame is drawn in between.
+    RunFromWindowThread(
+        hTaskbarWnd,
+        [](void*) {
+          ApplySettingsFromTaskbarThread();
+          RestoreTrayItemTransformsTai();
+          RestoreBackgroundFillOriginalsTai();
+        },
+        nullptr);
   }
 }
 void Wh_ModUninit() {

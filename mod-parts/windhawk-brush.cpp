@@ -639,6 +639,112 @@ Media::Brush CreateSolidBackgroundBrushFromSetting(ParsedWindhawkColorSetting co
   return solidBrush;
 }
 
+// Fork addition: the fill and opacity Windows had on BackgroundFill before the
+// mod first replaced them, kept per taskbar so that turning the mod off puts
+// back exactly those values. Upstream cleared the values instead, which only
+// brings back a value from a style or template; with the newer taskbar layout
+// (see GetTrayItemFrameTai) Windows sets the fill on the element itself, so
+// clearing it left the taskbar without a background, even when the mod had
+// never replaced the fill. Only used on the taskbar thread, which all taskbars
+// share.
+struct BackgroundFillOriginalTai {
+  winrt::weak_ref<winrt::Windows::UI::Xaml::Shapes::Rectangle> rectangle;
+  // ReadLocalValue results: DependencyProperty::UnsetValue() when Windows had
+  // no value on the element itself.
+  winrt::Windows::Foundation::IInspectable fill{nullptr};
+  winrt::Windows::Foundation::IInspectable opacity{nullptr};
+  // The fill the mod set last, to tell when Windows has replaced it since.
+  uintptr_t modFillIdentity = 0;
+  // Put back already; kept so that clearing again leaves Windows' values.
+  bool restored = false;
+};
+[[clang::no_destroy]] std::optional<std::vector<BackgroundFillOriginalTai>>
+    g_backgroundFillOriginalsTai{std::in_place};
+
+uintptr_t ObjectIdentityTai(winrt::Windows::Foundation::IInspectable const& object) {
+  if (!object) return 0;
+  return reinterpret_cast<uintptr_t>(
+      winrt::get_abi(object.try_as<winrt::Windows::Foundation::IUnknown>()));
+}
+
+std::wstring DescribeLocalValueTai(winrt::Windows::Foundation::IInspectable const& value) {
+  if (value == DependencyProperty::UnsetValue()) return L"none";
+  if (!value) return L"null";
+  if (auto number = value.try_as<winrt::Windows::Foundation::IReference<double>>()) {
+    return std::to_wstring(number.Value());
+  }
+  return std::wstring(winrt::get_class_name(value));
+}
+
+BackgroundFillOriginalTai* FindBackgroundFillOriginalTai(
+    winrt::Windows::UI::Xaml::Shapes::Rectangle const& rectangle) {
+  if (!g_backgroundFillOriginalsTai) return nullptr;
+  for (auto& original : *g_backgroundFillOriginalsTai) {
+    if (original.rectangle.get() == rectangle) return &original;
+  }
+  return nullptr;
+}
+
+// Call before the mod sets its own fill or opacity. Returns false if the
+// values couldn't be saved; the mod then leaves the fill alone.
+bool RememberBackgroundFillOriginalTai(
+    winrt::Windows::UI::Xaml::Shapes::Rectangle const& rectangle) {
+  if (!g_backgroundFillOriginalsTai) return false;
+  auto& originals = *g_backgroundFillOriginalsTai;
+  originals.erase(
+      std::remove_if(originals.begin(), originals.end(),
+                     [](BackgroundFillOriginalTai const& original) {
+                       return !original.rectangle.get();
+                     }),
+      originals.end());
+  auto fill = rectangle.ReadLocalValue(
+      winrt::Windows::UI::Xaml::Shapes::Shape::FillProperty());
+  auto* original = FindBackgroundFillOriginalTai(rectangle);
+  if (original && !original->restored) {
+    if (ObjectIdentityTai(fill) != original->modFillIdentity) {
+      original->fill = fill;
+      Wh_Log(L"[BackgroundFill] Windows replaced the fill; saved it again: %s",
+             DescribeLocalValueTai(fill).c_str());
+    }
+    return true;
+  }
+  if (!original) {
+    originals.emplace_back();
+    original = &originals.back();
+    original->rectangle = winrt::make_weak(rectangle);
+  }
+  original->fill = fill;
+  original->opacity = rectangle.ReadLocalValue(UIElement::OpacityProperty());
+  original->modFillIdentity = 0;
+  original->restored = false;
+  Wh_Log(L"[BackgroundFill] saved the stock fill (%s) and opacity (%s)",
+         DescribeLocalValueTai(original->fill).c_str(),
+         DescribeLocalValueTai(original->opacity).c_str());
+  return true;
+}
+
+void NoteBackgroundFillSetByModTai(
+    winrt::Windows::UI::Xaml::Shapes::Rectangle const& rectangle) {
+  if (auto* original = FindBackgroundFillOriginalTai(rectangle)) {
+    original->modFillIdentity = ObjectIdentityTai(rectangle.ReadLocalValue(
+        winrt::Windows::UI::Xaml::Shapes::Shape::FillProperty()));
+  }
+}
+
+void RestoreLocalValueTai(DependencyObject const& object,
+                          DependencyProperty const& property,
+                          winrt::Windows::Foundation::IInspectable const& value) {
+  if (value == DependencyProperty::UnsetValue()) {
+    object.ClearValue(property);
+    return;
+  }
+  try {
+    object.SetValue(property, value);
+  } catch (...) {
+    object.ClearValue(property);
+  }
+}
+
 void ClearWindhawkBlurFromBackgroundFill(FrameworkElement const& backgroundFillChild) {
   if (!backgroundFillChild) return;
 
@@ -647,20 +753,54 @@ void ClearWindhawkBlurFromBackgroundFill(FrameworkElement const& backgroundFillC
     return;
   }
   try {
+    // Fork addition: see BackgroundFillOriginalTai. Nothing to undo when the
+    // mod never set this fill or has already put Windows' values back.
+    auto* original = FindBackgroundFillOriginalTai(rectangle);
+    if (!original || original->restored) {
+      return;
+    }
     // Do not leave a mod-implemented XamlCompositionBrushBase attached to
     // Explorer's XAML tree while Windhawk unloads/reloads this DLL.
     // Otherwise Explorer can later call into the old brush object's vtable after
     // the module that implemented it has been unloaded.
     auto oldFill = rectangle.Fill();
     rectangle.Fill(Media::Brush{nullptr});
-    rectangle.ClearValue(winrt::Windows::UI::Xaml::Shapes::Shape::FillProperty());
-    rectangle.ClearValue(UIElement::OpacityProperty());
+    RestoreLocalValueTai(rectangle,
+                         winrt::Windows::UI::Xaml::Shapes::Shape::FillProperty(),
+                         original->fill);
+    RestoreLocalValueTai(rectangle, UIElement::OpacityProperty(),
+                         original->opacity);
+    original->restored = true;
+    original->modFillIdentity = 0;
+    Wh_Log(L"[BackgroundFill] put back the stock fill (%s) and opacity (%s)",
+           DescribeLocalValueTai(original->fill).c_str(),
+           DescribeLocalValueTai(original->opacity).c_str());
     oldFill = nullptr;
   } catch (winrt::hresult_error const& ex) {
     Wh_Log(L"WindhawkBlur cleanup failed %08X: %s", ex.code(), ex.message().c_str());
   } catch (...) {
     Wh_Log(L"WindhawkBlur cleanup failed: %08X", winrt::to_hresult());
   }
+}
+
+// Fork addition: on unload, after the last style pass, puts back the fill of
+// any taskbar that pass didn't reach (see BackgroundFillOriginalTai) and
+// releases the saved values while still on the taskbar thread.
+void RestoreBackgroundFillOriginalsTai() {
+  if (!g_backgroundFillOriginalsTai) return;
+  std::vector<winrt::weak_ref<winrt::Windows::UI::Xaml::Shapes::Rectangle>> rectangles;
+  for (auto const& original : *g_backgroundFillOriginalsTai) {
+    rectangles.push_back(original.rectangle);
+  }
+  for (auto const& weakRectangle : rectangles) {
+    try {
+      if (auto rectangle = weakRectangle.get()) {
+        ClearWindhawkBlurFromBackgroundFill(rectangle);
+      }
+    } catch (...) {
+    }
+  }
+  g_backgroundFillOriginalsTai.reset();
 }
 
 bool ApplyWindhawkBlurToBackgroundFill(FrameworkElement const& backgroundFillChild) {
@@ -675,6 +815,17 @@ bool ApplyWindhawkBlurToBackgroundFill(FrameworkElement const& backgroundFillChi
     ClearWindhawkBlurFromBackgroundFill(backgroundFillChild);
     return false;
   }
+  // Fork addition: see BackgroundFillOriginalTai. Without the saved values
+  // the mod couldn't put the fill back, so it leaves the fill alone.
+  bool rememberedOriginal = false;
+  try {
+    rememberedOriginal = RememberBackgroundFillOriginalTai(rectangle);
+  } catch (...) {
+    Wh_Log(L"[BackgroundFill] saving the stock fill failed: %08X", winrt::to_hresult());
+  }
+  if (!rememberedOriginal) {
+    return false;
+  }
   const float backgroundOpacity = std::clamp(g_settings.userDefinedTaskbarBackgroundOpacity / 100.0f, 0.0f, 1.0f);
   rectangle.Opacity(backgroundOpacity);
 
@@ -687,6 +838,9 @@ bool ApplyWindhawkBlurToBackgroundFill(FrameworkElement const& backgroundFillChi
     auto oldFill = rectangle.Fill();
     rectangle.Fill(Media::Brush{nullptr});
     oldFill = nullptr;
+    // Fork addition: noted after each change of the fill, so a failure below
+    // isn't taken for Windows replacing it (see BackgroundFillOriginalTai).
+    NoteBackgroundFillSetByModTai(rectangle);
 
     if (useSolidBackground) {
       rectangle.Fill(CreateSolidBackgroundBrushFromSetting(fallbackSetting));
@@ -715,6 +869,7 @@ bool ApplyWindhawkBlurToBackgroundFill(FrameworkElement const& backgroundFillChi
           winrt::hstring(fallbackSetting.themeResourceKey));
       rectangle.Fill(blurBrush);
     }
+    NoteBackgroundFillSetByModTai(rectangle);
     return true;
   } catch (winrt::hresult_error const& ex) {
     Wh_Log(L"WindhawkBlur failed %08X: %s", ex.code(), ex.message().c_str());

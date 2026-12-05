@@ -217,6 +217,32 @@ See the [README](README.md) for installing and building.
     Microsoft (see [Symbol cache](README.md#symbol-cache) in the README). For a Windows build that isn't
     there, the usual case, that costs one small request to GitHub.
 
+19. **The mod works with Windows' new taskbar layout.**
+    Windows 11 is switching to a new taskbar layout as a staged rollout, so
+    it can turn up after a restart with no update installed, as it did on
+    build 26200.10075. The taskbar frame is now the root of the taskbar's
+    XAML, and the system tray is the last item of the row that holds the app
+    buttons. The mod looked for both where they used to be, found neither,
+    and left Windows' own taskbar
+    ([upstream issue #40](https://github.com/DarkionAvey/windhawk-taskbar-centered-condensed/issues/40)).
+    The fork finds them in either layout. In the new one it leaves the tray
+    out of the app buttons' sizing and styling, and, as m417z's taskbar mods
+    do, it removes the link Windows sets between the tray and the frame,
+    so the tray moves and shrinks with the island. Windows puts the tray at
+    the end of the row, which the mod widens or narrows each time a window
+    opens or closes, so after every layout pass the fork offsets the tray
+    back by that much, and the tray stays where the island needs it.
+
+    Turning the mod off now gives back Windows' taskbar background. The
+    mod's background replaces the fill of Windows' background, and on unload
+    it cleared the fill so that Windows' own would come back. That works
+    when Windows sets the fill in a template, but the new layout sets it on
+    the element itself, so the taskbar was left see-through, even with
+    **Stylize the taskbar background** off, when the mod had never replaced
+    the fill. The fork saves the fill and its opacity before replacing them
+    and on unload puts back exactly those, and leaves a fill it never
+    replaced alone.
+
 Everything else — the island auto-scaling, the WindhawkBlur engine, the
 Y-above-taskbar clamp and Notification-Center detection — is upstream's
 code, used as-is. Earlier versions of this fork carried their own

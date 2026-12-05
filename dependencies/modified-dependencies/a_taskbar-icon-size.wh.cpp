@@ -263,6 +263,10 @@ struct TaskbarState {
   // Fork addition: COM identity of the taskbar XAML this state was built for.
   // See GetOrCreateTaskbarState.
   uintptr_t xamlRootIdentity{0};
+  // Fork addition: the tray layout last logged for this taskbar: -1 none yet,
+  // 0 the tray beside the taskbar frame, 1 the tray in the frame's repeater.
+  // See GetTrayItemFrameTai.
+  int loggedTrayLayoutTai{-1};
 };
 struct TaskbarFlyoutStateSnapshot {
   float lastStartButtonXCalculated{0.0f};
