@@ -2359,6 +2359,268 @@ void RestoreTrayItemTransformsTai() {
   g_trayItemTransformTrackersTai.reset();
 }
 
+// Fork addition. Since Windows' newer taskbar layout (see GetTrayItemFrameTai)
+// a task button often comes back after a virtual desktop switch without its
+// icon: the button, its Icon element and the element's size are all there,
+// but the image isn't drawn. It happens with the mod disabled too, to the
+// buttons of running apps, not to pinned buttons that stay on every desktop.
+// Hiding the icon for a moment makes XAML draw it, which is how yezhiyi9670's
+// Taskbar Disappearing Icon Fix handled the same bug on older Windows 11
+// builds. Here it's done each time a button comes back on screen
+// (TaskbarFrameRepeater reuses buttons) or gets a new image: a LayoutUpdated
+// handler collapses the icon, and a CompositionTarget::Rendering handler shows
+// it again two frames later. It has to stay hidden for a drawn frame: shown
+// again in the next layout pass, within the same frame, it stayed blank. Both
+// handlers are removed on unload, on the taskbar thread they run on, so
+// nothing is left to run once the mod is gone.
+struct TaskButtonIconStateTai {
+  winrt::weak_ref<Controls::Image> icon;
+  // The image last seen, held so its address can't be reused by another one.
+  Media::ImageSource source{nullptr};
+  uint64_t lastSeenPass{0};
+  // Collapsed by the refresh, to be shown again two frames later.
+  bool collapsed{false};
+  // The icon's own Visibility value from before the refresh, or UnsetValue.
+  winrt::Windows::Foundation::IInspectable localVisibility{nullptr};
+};
+
+struct TaskButtonIconTrackerTai {
+  winrt::weak_ref<FrameworkElement> repeater;
+  winrt::impl::event_revoker<
+      IFrameworkElement,
+      &winrt::impl::abi<IFrameworkElement>::type::remove_LayoutUpdated>
+      layoutUpdatedRevoker;
+  uint64_t pass{0};
+  // Keyed by the Icon element's ABI pointer.
+  std::unordered_map<void*, TaskButtonIconStateTai> icons;
+};
+
+// Only accessed from the taskbar thread, which is also where it's released on
+// unload, rather than by a destructor at process exit.
+[[clang::no_destroy]] std::optional<std::list<TaskButtonIconTrackerTai>>
+    g_taskButtonIconTrackersTai{std::in_place};
+
+// While icons are collapsed: the CompositionTarget::Rendering handler that
+// shows them again, and the frames it has seen since the last one collapsed.
+winrt::event_token g_taskButtonIconRenderingTokenTai{};
+int g_taskButtonIconFramesTai = 0;
+constexpr int kTaskButtonIconHiddenFramesTai = 2;
+
+void ShowRefreshedTaskButtonIconTai(TaskButtonIconStateTai& state,
+                                    Controls::Image const& icon) {
+  state.collapsed = false;
+  auto localVisibility = std::exchange(state.localVisibility, nullptr);
+  // Leave it if something else has changed it since.
+  if (icon.Visibility() != Visibility::Collapsed) {
+    return;
+  }
+  if (!localVisibility || localVisibility == DependencyProperty::UnsetValue()) {
+    icon.ClearValue(UIElement::VisibilityProperty());
+  } else {
+    icon.SetValue(UIElement::VisibilityProperty(), localVisibility);
+  }
+}
+
+// Shows every icon the refresh collapsed, and removes the Rendering handler.
+void ShowCollapsedTaskButtonIconsTai() {
+  if (g_taskButtonIconRenderingTokenTai) {
+    try {
+      Media::CompositionTarget::Rendering(
+          std::exchange(g_taskButtonIconRenderingTokenTai, {}));
+    } catch (...) {
+      HRESULT hr = winrt::to_hresult();
+      Wh_Log(L"[IconRefresh] Rendering removal error %08X", hr);
+    }
+  }
+  if (!g_taskButtonIconTrackersTai) {
+    return;
+  }
+  int shown = 0;
+  for (auto& tracker : *g_taskButtonIconTrackersTai) {
+    for (auto& [key, state] : tracker.icons) {
+      if (!state.collapsed) {
+        continue;
+      }
+      try {
+        if (auto icon = state.icon.get()) {
+          ShowRefreshedTaskButtonIconTai(state, icon);
+          shown++;
+        } else {
+          state.collapsed = false;
+          state.localVisibility = nullptr;
+        }
+      } catch (...) {
+        HRESULT hr = winrt::to_hresult();
+        Wh_Log(L"[IconRefresh] show error %08X", hr);
+      }
+    }
+  }
+  if (shown > 0) {
+    Wh_Log(L"[IconRefresh] %d shown again after %d frames", shown,
+           g_taskButtonIconFramesTai);
+  }
+}
+
+// Shows the collapsed icons again once kTaskButtonIconHiddenFramesTai frames
+// have been drawn since the last one was collapsed.
+void ScheduleShowingTaskButtonIconsTai() {
+  g_taskButtonIconFramesTai = 0;
+  if (g_taskButtonIconRenderingTokenTai) {
+    return;
+  }
+  g_taskButtonIconRenderingTokenTai = Media::CompositionTarget::Rendering(
+      [](winrt::Windows::Foundation::IInspectable const&,
+         winrt::Windows::Foundation::IInspectable const&) {
+        if (g_unloading ||
+            ++g_taskButtonIconFramesTai < kTaskButtonIconHiddenFramesTai) {
+          return;
+        }
+        try {
+          ShowCollapsedTaskButtonIconsTai();
+        } catch (...) {
+          HRESULT hr = winrt::to_hresult();
+          Wh_Log(L"[IconRefresh] Rendering error %08X", hr);
+        }
+      });
+}
+
+// For the log: the kind of image, and its size in pixels when it has one.
+std::wstring DescribeTaskButtonIconSourceTai(Media::ImageSource const& source) {
+  std::wstring description = winrt::get_class_name(source).c_str();
+  if (auto bitmap = source.try_as<Media::Imaging::BitmapSource>()) {
+    description += L" " + std::to_wstring(bitmap.PixelWidth()) + L"x" +
+                   std::to_wstring(bitmap.PixelHeight());
+  }
+  return description;
+}
+
+void ScanTaskButtonIconsTai(TaskButtonIconTrackerTai& tracker,
+                            FrameworkElement const& repeater) {
+  const uint64_t pass = ++tracker.pass;
+  EnumChildElements(repeater, [&tracker, pass](FrameworkElement child) {
+    if (winrt::get_class_name(child) != L"Taskbar.TaskListButton") {
+      return false;
+    }
+    // A reused button waits off screen, so only buttons laid out in the row
+    // count as seen.
+    const auto offset = child.ActualOffset();
+    if (child.Visibility() != Visibility::Visible ||
+        !(child.ActualWidth() > 0.0) || !std::isfinite(offset.x) ||
+        offset.x < -kLayoutToleranceDip) {
+      return false;
+    }
+    auto iconPanel = FindChildByName(child, L"IconPanel");
+    auto icon = iconPanel
+        ? FindChildByName(iconPanel, L"Icon").try_as<Controls::Image>()
+        : nullptr;
+    if (!icon) {
+      return false;
+    }
+    void* key = winrt::get_abi(icon);
+    auto it = tracker.icons.find(key);
+    if (it != tracker.icons.end() && it->second.icon.get() != icon) {
+      tracker.icons.erase(it);
+      it = tracker.icons.end();
+    }
+    if (it == tracker.icons.end()) {
+      it = tracker.icons.emplace(key, TaskButtonIconStateTai{}).first;
+      it->second.icon = winrt::make_weak(icon);
+    }
+    auto& state = it->second;
+    const bool cameBack = state.lastSeenPass + 1 != pass;
+    state.lastSeenPass = pass;
+    // Shown again by the Rendering handler.
+    if (state.collapsed) {
+      return false;
+    }
+    auto source = icon.Source();
+    const bool newImage = source != state.source;
+    state.source = source;
+    if (!source || !(cameBack || newImage) ||
+        icon.Visibility() != Visibility::Visible) {
+      return false;
+    }
+    // A plain value is put back afterwards, but setting a bound visibility
+    // would drop the binding, so such an icon is left alone.
+    auto localVisibility =
+        icon.ReadLocalValue(UIElement::VisibilityProperty());
+    if (localVisibility.try_as<Data::BindingExpression>()) {
+      return false;
+    }
+    state.localVisibility = localVisibility;
+    state.collapsed = true;
+    icon.Visibility(Visibility::Collapsed);
+    ScheduleShowingTaskButtonIconsTai();
+    std::wstring name;
+    std::wstring image;
+    try {
+      name = winrt::unbox_value_or<winrt::hstring>(
+                 child.GetValue(
+                     Automation::AutomationProperties::NameProperty()),
+                 L"")
+                 .c_str();
+      image = DescribeTaskButtonIconSourceTai(source);
+    } catch (...) {
+    }
+    Wh_Log(L"[IconRefresh] %s: %s (%s)", name.c_str(),
+           newImage ? L"new image" : L"back on screen", image.c_str());
+    return false;
+  });
+  // Forget buttons that are gone.
+  if (pass % 64 == 0) {
+    std::erase_if(tracker.icons,
+                  [](auto const& entry) { return !entry.second.icon.get(); });
+  }
+}
+
+void TrackTaskButtonIconsTai(FrameworkElement const& repeater) {
+  if (!g_taskButtonIconTrackersTai || !repeater) {
+    return;
+  }
+  auto& trackers = *g_taskButtonIconTrackersTai;
+  trackers.remove_if(
+      [](auto const& tracker) { return !tracker.repeater.get(); });
+  for (auto const& tracker : trackers) {
+    if (tracker.repeater.get() == repeater) {
+      return;
+    }
+  }
+  // List elements keep their address, and erasing one revokes its handler.
+  auto& tracker = trackers.emplace_back();
+  tracker.repeater = winrt::make_weak(repeater);
+  tracker.layoutUpdatedRevoker = repeater.LayoutUpdated(
+      winrt::auto_revoke_t{},
+      [trackerPtr = &tracker](
+          winrt::Windows::Foundation::IInspectable const&,
+          winrt::Windows::Foundation::IInspectable const&) {
+        if (g_unloading) {
+          return;
+        }
+        try {
+          if (auto repeater = trackerPtr->repeater.get()) {
+            ScanTaskButtonIconsTai(*trackerPtr, repeater);
+          }
+        } catch (...) {
+          HRESULT hr = winrt::to_hresult();
+          Wh_Log(L"[IconRefresh] LayoutUpdated error %08X", hr);
+        }
+      });
+  Wh_Log(L"[IconRefresh] watching TaskbarFrameRepeater");
+}
+
+// Removes the handlers and shows any icon still collapsed, so it has to run on
+// the taskbar thread.
+void RestoreTaskButtonIconsTai() {
+  if (!g_taskButtonIconTrackersTai) {
+    return;
+  }
+  for (auto& tracker : *g_taskButtonIconTrackersTai) {
+    tracker.layoutUpdatedRevoker.revoke();
+  }
+  ShowCollapsedTaskButtonIconsTai();
+  g_taskButtonIconTrackersTai.reset();
+}
+
 struct ChildLayoutObservationTai {
   FrameworkElement element{nullptr};
   winrt::hstring className;
@@ -3731,10 +3993,36 @@ struct OwnTaskbarRegionCallTai {
 };
 thread_local OwnTaskbarRegionCallTai g_ownTaskbarRegionCallTai{};
 
+// Fork addition. Under the XAML island the taskbar window has a surface of its
+// own: where it's black it's see-through, and anything else shows wherever the
+// XAML is see-through too. That includes the window's full height above and
+// below the island, which the region keeps for the auto-hide edge. White left
+// in that surface beside the island showed as strips above the island's ends
+// once the island reached over it, until Explorer was restarted. So each time
+// a taskbar's region changes, the surface it lets through is painted black.
+static void ClearTaskbarWindowSurfaceTai(HWND taskbarWindow) {
+  RECT windowRect{};
+  if (!GetWindowRect(taskbarWindow, &windowRect)) {
+    return;
+  }
+  // Not clipped to the child windows: the XAML island's covers the whole
+  // window, but draws nothing into this surface.
+  HDC dc = GetDCEx(taskbarWindow, nullptr, DCX_WINDOW | DCX_CACHE);
+  if (!dc) {
+    return;
+  }
+  const RECT fill{0, 0, windowRect.right - windowRect.left,
+                  windowRect.bottom - windowRect.top};
+  FillRect(dc, &fill, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+  ReleaseDC(taskbarWindow, dc);
+}
+
 static void SetOwnTaskbarWindowRegionTai(HWND taskbarWindow, HRGN region) {
   g_ownTaskbarRegionCallTai = {taskbarWindow, region, true};
   // SetWindowRgn takes ownership of region; do not DeleteObject after.
-  SetWindowRgn(taskbarWindow, region, TRUE);
+  if (SetWindowRgn(taskbarWindow, region, TRUE)) {
+    ClearTaskbarWindowSurfaceTai(taskbarWindow);
+  }
   g_ownTaskbarRegionCallTai.pending = false;
 }
 
@@ -5099,6 +5387,10 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
     Wh_Log(L"Failed to find TaskbarFrameRepeater in rootGridTaskBar");
     return false;
   }
+  // Fork addition: see TaskButtonIconStateTai.
+  if (!g_unloading) {
+    TrackTaskButtonIconsTai(taskbarFrameRepeater);
+  }
   // Fork addition: see GetTrayItemFrameTai. With the newer layout the tray is
   // an item of TaskbarFrameRepeater, trayItem below.
   FrameworkElement trayFrame = rootIsTaskFrame
@@ -6306,10 +6598,20 @@ BOOL WINAPI SetWindowPos_Hook(HWND hWnd, HWND hWndInsertAfter, int X, int Y, int
 using SetWindowRgn_t = decltype(&SetWindowRgn);
 SetWindowRgn_t SetWindowRgn_Original = nullptr;
 int WINAPI SetWindowRgn_Hook(HWND hWnd, HRGN hRgn, BOOL bRedraw) {
-  if (!IsOwnTaskbarRegionCallTai(hWnd, hRgn) && !g_unloading) {
+  const bool ownCall = IsOwnTaskbarRegionCallTai(hWnd, hRgn);
+  if (!ownCall && !g_unloading) {
     hRgn = FitWindowsTaskbarRegionTai(hWnd, hRgn);
   }
-  return SetWindowRgn_Original(hWnd, hRgn, bRedraw);
+  const int result = SetWindowRgn_Original(hWnd, hRgn, bRedraw);
+  // Fork addition: see ClearTaskbarWindowSurfaceTai. The mod's own calls do it
+  // themselves, also when this hook isn't set.
+  DWORD processId = 0;
+  if (result && !ownCall && hWnd &&
+      GetWindowThreadProcessId(hWnd, &processId) &&
+      processId == GetCurrentProcessId() && IsTaskbarWindowClassTai(hWnd)) {
+    ClearTaskbarWindowSurfaceTai(hWnd);
+  }
+  return result;
 }
 // Fork addition. Since 1.5.271 this fork has its own mod ID,
 // taskbar-dock-like-vo; it used to share taskbar-dock-like with the original
@@ -6473,6 +6775,7 @@ void Wh_ModBeforeUninit() {
         [](void*) {
           ApplySettingsFromTaskbarThread();
           RestoreTrayItemTransformsTai();
+          RestoreTaskButtonIconsTai();
           RestoreBackgroundFillOriginalsTai();
         },
         nullptr);

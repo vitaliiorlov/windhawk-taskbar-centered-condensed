@@ -243,6 +243,25 @@ See the [README](README.md) for installing and building.
     and on unload puts back exactly those, and leaves a fill it never
     replaced alone.
 
+20. **App icons no longer go missing after a virtual desktop switch.**
+    With Windows' new taskbar layout (see 19), the button of a running app
+    often came back from a virtual desktop switch without its icon: the
+    button was there and worked, but its image wasn't drawn. Windows' own
+    taskbar does the same with the mod off; pinned apps that stay on every
+    desktop weren't affected. Hiding an icon for a moment makes Windows draw
+    it, which is how yezhiyi9670's *Taskbar Disappearing Icon Fix* mod
+    handled a similar bug on earlier Windows 11 builds. The fork does that
+    each time a button comes back into the row or gets a new icon, hiding
+    the icon for two frames.
+
+21. **No more white strips above the island's ends.**
+    Under the island the taskbar window has a surface of its own, which is
+    see-through where it's black. White could be left in it beside the
+    island, and where the island later reached over it, it showed as white
+    strips above the island's ends, in the full window height the fork's
+    clip keeps (see 1), until Explorer was restarted. The fork now paints
+    that surface black each time a taskbar's clip changes.
+
 Everything else — the island auto-scaling, the WindhawkBlur engine, the
 Y-above-taskbar clamp and Notification-Center detection — is upstream's
 code, used as-is. Earlier versions of this fork carried their own
