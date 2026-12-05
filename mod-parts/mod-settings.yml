@@ -33,6 +33,11 @@
   $description: When enabled, the taskbar background fills the entire width of the screen, similar to the default Windows behavior. Default is off
   $type: bool
 
+- TaskbarWidth: 0
+  $name: Taskbar width
+  $description: Width of the bar's content, in the same units as the other layout settings (the horizontal padding is added around it). 0 keeps the automatic width, where the bar grows with the buttons, the tray and TrayTaskGap. With a width set, the bar keeps that size - the buttons stay at its left edge and the tray at its right end, and TrayTaskGap no longer changes the width. The content always wins: the bar never gets narrower than its buttons plus the tray (they would overlap), even when that is wider than the screen, in which case the island shrinks to fit as it does without a width. A width larger than the screen minus the horizontal padding is capped there, so the bar is never wider than the screen. Default is 0
+  $type: unsigned int
+
 - IgnoreShowDesktopButton: false
   $name: Ignore "Show Desktop" button
   $description: When enabled, the "Show Desktop" button is ignored in width calculations. Default is off

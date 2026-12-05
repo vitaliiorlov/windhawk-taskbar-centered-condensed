@@ -2,7 +2,7 @@
 // @id              taskbar-dock-like-vo
 // @name            TAI (taskbar as island) for Windows 11 - vo fork
 // @description     Centers and floats the taskbar as an animated dock. Fork changes are linked under Details.
-// @version         1.5.282-vo
+// @version         1.5.283-vo
 // @author          vitaliiorlov (fork of DarkionAvey)
 // @github          https://github.com/vitaliiorlov/windhawk-taskbar-centered-condensed
 // @include         explorer.exe
@@ -127,6 +127,7 @@ modify the source files in the `mod-parts` directory.
 | `TrayTaskGap` | Tray task gap | Adjust the space between the task area and the tray area. Default is 10 | Non-negative integer |
 | `TaskbarBackgroundHorizontalPadding` | Taskbar background horizontal padding | Set the horizontal padding on both sides of the taskbar background. Default is 2 | Non-negative integer |
 | `FullWidthTaskbarBackground` | Full-width taskbar background | When enabled, the taskbar background fills the entire width of the screen, similar to the default Windows behavior. Default is off | Boolean (true/false) |
+| `TaskbarWidth` | Taskbar width | Width of the bar's content, in the same units as the other layout settings (the horizontal padding is added around it). 0 keeps the automatic width, where the bar grows with the buttons, the tray and TrayTaskGap. With a width set, the bar keeps that size - the buttons stay at its left edge and the tray at its right end, and TrayTaskGap no longer changes the width. The content always wins: the bar never gets narrower than its buttons plus the tray (they would overlap), even when that is wider than the screen, in which case the island shrinks to fit as it does without a width. A width larger than the screen minus the horizontal padding is capped there, so the bar is never wider than the screen. Default is 0 | Non-negative integer |
 | `IgnoreShowDesktopButton` | Ignore "Show Desktop" button | When enabled, the "Show Desktop" button is ignored in width calculations. Default is off | Boolean (true/false) |
 | `TaskbarCornerRadius` | Taskbar corner radius | Controls how rounded the taskbar corners appear. Default is 22 | Non-negative integer |
 | `TaskButtonCornerRadius` | Task button corner radius | Controls how rounded the corners of individual task buttons are. Default is 18 | Non-negative integer |
@@ -187,6 +188,9 @@ modify the source files in the `mod-parts` directory.
 - FullWidthTaskbarBackground: false
   $name: Full-width taskbar background
   $description: When enabled, the taskbar background fills the entire width of the screen, similar to the default Windows behavior. Default is off
+- TaskbarWidth: 0
+  $name: Taskbar width
+  $description: Width of the bar's content, in the same units as the other layout settings (the horizontal padding is added around it). 0 keeps the automatic width, where the bar grows with the buttons, the tray and TrayTaskGap. With a width set, the bar keeps that size - the buttons stay at its left edge and the tray at its right end, and TrayTaskGap no longer changes the width. The content always wins: the bar never gets narrower than its buttons plus the tray (they would overlap), even when that is wider than the screen, in which case the island shrinks to fit as it does without a width. A width larger than the screen minus the horizontal padding is capped there, so the bar is never wider than the screen. Default is 0
 - IgnoreShowDesktopButton: false
   $name: Ignore "Show Desktop" button
   $description: When enabled, the "Show Desktop" button is ignored in width calculations. Default is off
@@ -443,6 +447,7 @@ struct ModSettings {
   uint8_t userDefinedTaskbarBorderOpacity;
   double userDefinedTaskbarBorderThickness;
   bool userDefinedFullWidthTaskbarBackground;
+  int userDefinedTaskbarWidth;
   bool userDefinedIgnoreShowDesktopButton;
   bool userDefinedStyleTrayArea;
   bool userDefinedTrayAreaDivider;
@@ -528,6 +533,10 @@ struct TaskbarState {
   float lastTargetTaskbarIslandScale{1.0f};
   float lastTaskbarIslandScaleCenterX{0.0f};
   bool hasLastTargetTaskbarIslandScale{false};
+  // Fork addition: the TaskbarWidth the clamp was last logged for, so a value
+  // that has to be clamped does not write a log line on every layout pass.
+  int lastLoggedTaskbarWidthAsked{-1};
+  float lastLoggedTaskbarWidthApplied{-1.0f};
   float lastObservedRootWidth{0.0f};
   float lastObservedRootHeight{0.0f};
   float lastObservedRasterizationScale{0.0f};
@@ -10557,6 +10566,10 @@ void UpdateGlobalSettings() {
   auto getInt = [&](PCWSTR key) { return Wh_GetIntSetting(key); };
   auto clamp = [](int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; };
   // Booleans
+  // TaskbarWidth pins the bar's width instead of letting the content (buttons,
+  // tray and TrayTaskGap) decide it. 0 keeps the automatic width. See
+  // ApplyStyle.
+  g_settings.userDefinedTaskbarWidth = clamp(getInt(L"TaskbarWidth"), 0, 10000);
   g_settings.userDefinedFlatTaskbarBottomCorners = (getInt(L"FlatTaskbarBottomCorners") != 0);
   g_settings.userDefinedFullWidthTaskbarBackground = (getInt(L"FullWidthTaskbarBackground") != 0) || g_unloading;
   if (g_settings.userDefinedFullWidthTaskbarBackground) g_settings.userDefinedFlatTaskbarBottomCorners = true;
@@ -10705,6 +10718,7 @@ void LogAllSettings() {
   Wh_Log(L"setting %d %s", g_settings.userDefinedTaskbarBorderOpacity, L"userDefinedTaskbarBorderOpacity");
   Wh_Log(L"setting %d %s", (int)(g_settings.userDefinedTaskbarBorderThickness * 100.0 / 10.0), L"userDefinedTaskbarBorderThickness (scaled)");
   Wh_Log(L"setting %d %s", g_settings.userDefinedFullWidthTaskbarBackground ? 1 : 0, L"userDefinedFullWidthTaskbarBackground");
+  Wh_Log(L"setting %d %s", g_settings.userDefinedTaskbarWidth, L"userDefinedTaskbarWidth");
   Wh_Log(L"setting %d %s", g_settings.userDefinedIgnoreShowDesktopButton ? 1 : 0, L"userDefinedIgnoreShowDesktopButton");
   Wh_Log(L"setting %d %s", g_settings.userDefinedStyleTrayArea ? 1 : 0, L"userDefinedStyleTrayArea");
   Wh_Log(L"setting %d %s", g_settings.userDefinedTrayAreaDivider ? 1 : 0, L"userDefinedTrayAreaDivider");
@@ -12456,9 +12470,42 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
     Wh_Log(L"Error: trayFrameWidth <= 1");
     return false;
   }
-  const float targetContentWidth = static_cast<float>(childrenWidthTaskbar + trayFrameWidth);
+  // TaskbarWidth pins the bar's content width instead of letting the buttons,
+  // the tray and TrayTaskGap decide it. 0 keeps the automatic width. The
+  // content is the lower bound (the buttons must not run into the tray), even
+  // when it is wider than the screen: the island scale then shrinks the bar to
+  // fit, as it does without a width. The upper bound leaves the background
+  // padding out, so a large width never makes the bar wider than the screen. A
+  // value that had to be clamped is logged (once per applied width) so a
+  // "nothing happened" is never silent.
+  const float taskbarBackgroundPadding =
+      static_cast<float>(g_settings.userDefinedTaskbarBackgroundHorizontalPadding);
+  const float minimumContentWidth =
+      static_cast<float>(childrenWidthTaskbar) + static_cast<float>(trayFrameWidth);
+  const float maximumContentWidth =
+      std::max(0.0f, static_cast<float>(rootWidth) - (taskbarBackgroundPadding * 2.0f));
+  const float fixedTaskbarWidth =
+      g_settings.userDefinedTaskbarWidth > 0
+          ? static_cast<float>(g_settings.userDefinedTaskbarWidth)
+          : 0.0f;
+  float targetContentWidth = minimumContentWidth;
+  if (fixedTaskbarWidth > 0.0f) {
+    targetContentWidth = std::max(minimumContentWidth,
+                                  std::min(fixedTaskbarWidth, maximumContentWidth));
+    if (state.lastLoggedTaskbarWidthAsked != g_settings.userDefinedTaskbarWidth ||
+        state.lastLoggedTaskbarWidthApplied != targetContentWidth) {
+      Wh_Log(L"[TaskbarWidth] %d -> %.2f (content needs %.2f, screen allows %.2f)",
+             g_settings.userDefinedTaskbarWidth, targetContentWidth,
+             minimumContentWidth, maximumContentWidth);
+      state.lastLoggedTaskbarWidthAsked = g_settings.userDefinedTaskbarWidth;
+      state.lastLoggedTaskbarWidthApplied = targetContentWidth;
+    }
+  }
   const float targetContentLeft = snapPx(static_cast<float>((rootWidth - targetContentWidth) / 2.0f));
-  const float targetTrayLogicalLeft = snapPx(targetContentLeft + static_cast<float>(childrenWidthTaskbar));
+  const float targetTrayLogicalLeft =
+      fixedTaskbarWidth > 0.0f
+          ? snapPx(targetContentLeft + targetContentWidth - static_cast<float>(trayFrameWidth))
+          : snapPx(targetContentLeft + static_cast<float>(childrenWidthTaskbar));
   float targetOffsetXTray = snapPx(targetTrayLogicalLeft - static_cast<float>(rootWidth - trayFrameWidth));
   // tray animations
   auto systemTrayFrameGridVisual = winrt::Windows::UI::Xaml::Hosting::ElementCompositionPreview::GetElementVisual(systemTrayFrameGrid);
@@ -12590,12 +12637,9 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
         targetTaskRootOffsetX);
   }
   float centeredTaskbarRightEdge = targetTrayLogicalLeft;
-  const float taskbarBackgroundPadding =
-      static_cast<float>(g_settings.userDefinedTaskbarBackgroundHorizontalPadding);
   float targetWidth = g_unloading
       ? static_cast<float>(rootWidth)
-      : (static_cast<float>(childrenWidthTaskbar + trayFrameWidth) +
-         (taskbarBackgroundPadding * 2.0f));
+      : (targetContentWidth + (taskbarBackgroundPadding * 2.0f));
   if (targetWidth < 1) {
     Wh_Log(L"Error: targetWidth<1");
     return false;
