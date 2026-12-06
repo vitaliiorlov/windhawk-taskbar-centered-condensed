@@ -3722,6 +3722,10 @@ void UpdateGlobalSettings() {
   auto getInt = [&](PCWSTR key) { return Wh_GetIntSetting(key); };
   auto clamp = [](int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; };
   // Booleans
+  // TaskbarWidth pins the bar's width instead of letting the content (buttons,
+  // tray and TrayTaskGap) decide it. 0 keeps the automatic width. See
+  // ApplyStyle.
+  g_settings.userDefinedTaskbarWidth = clamp(getInt(L"TaskbarWidth"), 0, 10000);
   g_settings.userDefinedFlatTaskbarBottomCorners = (getInt(L"FlatTaskbarBottomCorners") != 0);
   g_settings.userDefinedFullWidthTaskbarBackground = (getInt(L"FullWidthTaskbarBackground") != 0) || g_unloading;
   if (g_settings.userDefinedFullWidthTaskbarBackground) g_settings.userDefinedFlatTaskbarBottomCorners = true;
@@ -3870,6 +3874,7 @@ void LogAllSettings() {
   Wh_Log(L"setting %d %s", g_settings.userDefinedTaskbarBorderOpacity, L"userDefinedTaskbarBorderOpacity");
   Wh_Log(L"setting %d %s", (int)(g_settings.userDefinedTaskbarBorderThickness * 100.0 / 10.0), L"userDefinedTaskbarBorderThickness (scaled)");
   Wh_Log(L"setting %d %s", g_settings.userDefinedFullWidthTaskbarBackground ? 1 : 0, L"userDefinedFullWidthTaskbarBackground");
+  Wh_Log(L"setting %d %s", g_settings.userDefinedTaskbarWidth, L"userDefinedTaskbarWidth");
   Wh_Log(L"setting %d %s", g_settings.userDefinedIgnoreShowDesktopButton ? 1 : 0, L"userDefinedIgnoreShowDesktopButton");
   Wh_Log(L"setting %d %s", g_settings.userDefinedStyleTrayArea ? 1 : 0, L"userDefinedStyleTrayArea");
   Wh_Log(L"setting %d %s", g_settings.userDefinedTrayAreaDivider ? 1 : 0, L"userDefinedTrayAreaDivider");
@@ -5678,9 +5683,42 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
     Wh_Log(L"Error: trayFrameWidth <= 1");
     return false;
   }
-  const float targetContentWidth = static_cast<float>(childrenWidthTaskbar + trayFrameWidth);
+  // TaskbarWidth pins the bar's content width instead of letting the buttons,
+  // the tray and TrayTaskGap decide it. 0 keeps the automatic width. The
+  // content is the lower bound (the buttons must not run into the tray), even
+  // when it is wider than the screen: the island scale then shrinks the bar to
+  // fit, as it does without a width. The upper bound leaves the background
+  // padding out, so a large width never makes the bar wider than the screen. A
+  // value that had to be clamped is logged (once per applied width) so a
+  // "nothing happened" is never silent.
+  const float taskbarBackgroundPadding =
+      static_cast<float>(g_settings.userDefinedTaskbarBackgroundHorizontalPadding);
+  const float minimumContentWidth =
+      static_cast<float>(childrenWidthTaskbar) + static_cast<float>(trayFrameWidth);
+  const float maximumContentWidth =
+      std::max(0.0f, static_cast<float>(rootWidth) - (taskbarBackgroundPadding * 2.0f));
+  const float fixedTaskbarWidth =
+      g_settings.userDefinedTaskbarWidth > 0
+          ? static_cast<float>(g_settings.userDefinedTaskbarWidth)
+          : 0.0f;
+  float targetContentWidth = minimumContentWidth;
+  if (fixedTaskbarWidth > 0.0f) {
+    targetContentWidth = std::max(minimumContentWidth,
+                                  std::min(fixedTaskbarWidth, maximumContentWidth));
+    if (state.lastLoggedTaskbarWidthAsked != g_settings.userDefinedTaskbarWidth ||
+        state.lastLoggedTaskbarWidthApplied != targetContentWidth) {
+      Wh_Log(L"[TaskbarWidth] %d -> %.2f (content needs %.2f, screen allows %.2f)",
+             g_settings.userDefinedTaskbarWidth, targetContentWidth,
+             minimumContentWidth, maximumContentWidth);
+      state.lastLoggedTaskbarWidthAsked = g_settings.userDefinedTaskbarWidth;
+      state.lastLoggedTaskbarWidthApplied = targetContentWidth;
+    }
+  }
   const float targetContentLeft = snapPx(static_cast<float>((rootWidth - targetContentWidth) / 2.0f));
-  const float targetTrayLogicalLeft = snapPx(targetContentLeft + static_cast<float>(childrenWidthTaskbar));
+  const float targetTrayLogicalLeft =
+      fixedTaskbarWidth > 0.0f
+          ? snapPx(targetContentLeft + targetContentWidth - static_cast<float>(trayFrameWidth))
+          : snapPx(targetContentLeft + static_cast<float>(childrenWidthTaskbar));
   float targetOffsetXTray = snapPx(targetTrayLogicalLeft - static_cast<float>(rootWidth - trayFrameWidth));
   // tray animations
   auto systemTrayFrameGridVisual = winrt::Windows::UI::Xaml::Hosting::ElementCompositionPreview::GetElementVisual(systemTrayFrameGrid);
@@ -5812,12 +5850,9 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
         targetTaskRootOffsetX);
   }
   float centeredTaskbarRightEdge = targetTrayLogicalLeft;
-  const float taskbarBackgroundPadding =
-      static_cast<float>(g_settings.userDefinedTaskbarBackgroundHorizontalPadding);
   float targetWidth = g_unloading
       ? static_cast<float>(rootWidth)
-      : (static_cast<float>(childrenWidthTaskbar + trayFrameWidth) +
-         (taskbarBackgroundPadding * 2.0f));
+      : (targetContentWidth + (taskbarBackgroundPadding * 2.0f));
   if (targetWidth < 1) {
     Wh_Log(L"Error: targetWidth<1");
     return false;

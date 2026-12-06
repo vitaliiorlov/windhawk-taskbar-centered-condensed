@@ -53,6 +53,10 @@ struct TaskbarState {
   float lastTargetTaskbarIslandScale{1.0f};
   float lastTaskbarIslandScaleCenterX{0.0f};
   bool hasLastTargetTaskbarIslandScale{false};
+  // Fork addition: the TaskbarWidth the clamp was last logged for, so a value
+  // that has to be clamped does not write a log line on every layout pass.
+  int lastLoggedTaskbarWidthAsked{-1};
+  float lastLoggedTaskbarWidthApplied{-1.0f};
   float lastObservedRootWidth{0.0f};
   float lastObservedRootHeight{0.0f};
   float lastObservedRasterizationScale{0.0f};
