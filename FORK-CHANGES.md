@@ -252,7 +252,13 @@ See the [README](README.md) for installing and building.
     it, which is how yezhiyi9670's *Taskbar Disappearing Icon Fix* mod
     handled a similar bug on earlier Windows 11 builds. The fork does that
     each time a button comes back into the row or gets a new icon, hiding
-    the icon for two frames.
+    the icon for two frames. While an app's icon loads, Windows hides the
+    icon itself and shows a placeholder, and afterwards puts back the icon's
+    earlier visibility. In 1.5.282 that could be the fork's brief hiding, and
+    then the button stayed blank, also for every app that reused it later,
+    mostly after switches with the taskbar auto-hidden. Since 1.5.283 the
+    fork leaves the icon to Windows while the placeholder shows, and gives
+    the icon back to any button that shows neither.
 
 21. **No more white strips above the island's ends.**
     Under the island the taskbar window has a surface of its own, which is

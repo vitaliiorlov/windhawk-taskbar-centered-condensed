@@ -2,7 +2,7 @@
 // @id              taskbar-dock-like-vo
 // @name            TAI (taskbar as island) for Windows 11 - vo fork
 // @description     Centers and floats the taskbar as an animated dock. Fork changes are linked under Details.
-// @version         1.5.282-vo
+// @version         1.5.283-vo
 // @author          vitaliiorlov (fork of DarkionAvey)
 // @github          https://github.com/vitaliiorlov/windhawk-taskbar-centered-condensed
 // @include         explorer.exe
@@ -9305,6 +9305,16 @@ void RestoreTrayItemTransformsTai() {
 // again in the next layout pass, within the same frame, it stayed blank. Both
 // handlers are removed on unload, on the taskbar thread they run on, so
 // nothing is left to run once the mod is gone.
+//
+// The button template's DefaultIconStates group collapses Icon and shows
+// DefaultIcon, a placeholder, while an app's icon loads, and when it leaves
+// that state it puts back the Icon visibility it found on entering it. If it
+// enters it while the refresh has the icon collapsed, that collapsed value is
+// what it puts back, and the icon stays hidden on that button element, which
+// the repeater then reuses for other apps (1.5.282, mostly while the taskbar
+// was auto-hidden). So the refresh leaves an icon to Windows while DefaultIcon
+// is shown, and the scan gives the icon back to a button that shows neither
+// (RepairHiddenTaskButtonIconTai), also to buttons left so by 1.5.282.
 struct TaskButtonIconStateTai {
   winrt::weak_ref<Controls::Image> icon;
   // The image last seen, held so its address can't be reused by another one.
@@ -9314,6 +9324,9 @@ struct TaskButtonIconStateTai {
   bool collapsed{false};
   // The icon's own Visibility value from before the refresh, or UnsetValue.
   winrt::Windows::Foundation::IInspectable localVisibility{nullptr};
+  // RepairHiddenTaskButtonIconTai's limit: repairs since repairWindowStart.
+  std::chrono::steady_clock::time_point repairWindowStart{};
+  int repairs{0};
 };
 struct TaskButtonIconTrackerTai {
   winrt::weak_ref<FrameworkElement> repeater;
@@ -9334,19 +9347,77 @@ struct TaskButtonIconTrackerTai {
 winrt::event_token g_taskButtonIconRenderingTokenTai{};
 int g_taskButtonIconFramesTai = 0;
 constexpr int kTaskButtonIconHiddenFramesTai = 2;
-void ShowRefreshedTaskButtonIconTai(TaskButtonIconStateTai& state,
-                                    Controls::Image const& icon) {
+// RepairHiddenTaskButtonIconTai gives up on an icon repaired this often within
+// kTaskButtonIconRepairWindowTai.
+constexpr int kTaskButtonIconRepairsPerWindowTai = 3;
+constexpr auto kTaskButtonIconRepairWindowTai = std::chrono::minutes(1);
+// The element's own Visibility value, if it has a plain one.
+std::optional<Visibility> GetLocalVisibilityTai(UIElement const& element) {
+  auto value = element.ReadLocalValue(UIElement::VisibilityProperty());
+  if (!value || value == DependencyProperty::UnsetValue()) {
+    return std::nullopt;
+  }
+  if (auto reference =
+          value.try_as<winrt::Windows::Foundation::IReference<Visibility>>()) {
+    return reference.Value();
+  }
+  if (auto reference =
+          value.try_as<winrt::Windows::Foundation::IReference<int32_t>>()) {
+    return static_cast<Visibility>(reference.Value());
+  }
+  return std::nullopt;
+}
+// The placeholder icon next to Icon in the button template, if there is one.
+FrameworkElement FindDefaultTaskButtonIconTai(FrameworkElement const& iconPanel) {
+  return iconPanel ? FindChildByName(iconPanel, L"DefaultIcon") : nullptr;
+}
+// For the log: the current state of the button template's DefaultIconStates.
+std::wstring DescribeDefaultIconStateTai(FrameworkElement const& iconPanel) {
+  try {
+    for (auto const& group : VisualStateManager::GetVisualStateGroups(iconPanel)) {
+      if (group.Name() == L"DefaultIconStates") {
+        auto current = group.CurrentState();
+        return current ? std::wstring(current.Name()) : L"none";
+      }
+    }
+  } catch (...) {
+  }
+  return L"?";
+}
+std::wstring GetTaskButtonNameTai(FrameworkElement const& button) {
+  try {
+    return winrt::unbox_value_or<winrt::hstring>(
+               button.GetValue(Automation::AutomationProperties::NameProperty()),
+               L"")
+        .c_str();
+  } catch (...) {
+    return L"";
+  }
+}
+enum class TaskButtonIconShowResultTai { kShown, kLeftToPlaceholder, kChanged };
+TaskButtonIconShowResultTai ShowRefreshedTaskButtonIconTai(
+    TaskButtonIconStateTai& state,
+    Controls::Image const& icon) {
   state.collapsed = false;
   auto localVisibility = std::exchange(state.localVisibility, nullptr);
-  // Leave it if something else has changed it since.
-  if (icon.Visibility() != Visibility::Collapsed) {
-    return;
+  // Leave it if something else has set another value since. Checked on the
+  // value set, not on the visibility, which an animation can override.
+  if (GetLocalVisibilityTai(icon) != Visibility::Collapsed) {
+    return TaskButtonIconShowResultTai::kChanged;
+  }
+  // Windows has the icon hidden while it shows the placeholder, and may put
+  // back this collapsed value afterwards; the scan repairs that.
+  auto defaultIcon = FindDefaultTaskButtonIconTai(
+      Media::VisualTreeHelper::GetParent(icon).try_as<FrameworkElement>());
+  if (defaultIcon && defaultIcon.Visibility() == Visibility::Visible) {
+    return TaskButtonIconShowResultTai::kLeftToPlaceholder;
   }
   if (!localVisibility || localVisibility == DependencyProperty::UnsetValue()) {
     icon.ClearValue(UIElement::VisibilityProperty());
   } else {
     icon.SetValue(UIElement::VisibilityProperty(), localVisibility);
   }
+  return TaskButtonIconShowResultTai::kShown;
 }
 // Shows every icon the refresh collapsed, and removes the Rendering handler.
 void ShowCollapsedTaskButtonIconsTai() {
@@ -9363,6 +9434,8 @@ void ShowCollapsedTaskButtonIconsTai() {
     return;
   }
   int shown = 0;
+  int leftToPlaceholder = 0;
+  int changed = 0;
   for (auto& tracker : *g_taskButtonIconTrackersTai) {
     for (auto& [key, state] : tracker.icons) {
       if (!state.collapsed) {
@@ -9370,22 +9443,90 @@ void ShowCollapsedTaskButtonIconsTai() {
       }
       try {
         if (auto icon = state.icon.get()) {
-          ShowRefreshedTaskButtonIconTai(state, icon);
-          shown++;
+          switch (ShowRefreshedTaskButtonIconTai(state, icon)) {
+            case TaskButtonIconShowResultTai::kShown:
+              shown++;
+              break;
+            case TaskButtonIconShowResultTai::kLeftToPlaceholder:
+              leftToPlaceholder++;
+              break;
+            case TaskButtonIconShowResultTai::kChanged:
+              changed++;
+              break;
+          }
         } else {
           state.collapsed = false;
           state.localVisibility = nullptr;
         }
       } catch (...) {
+        state.collapsed = false;
+        state.localVisibility = nullptr;
         HRESULT hr = winrt::to_hresult();
         Wh_Log(L"[IconRefresh] show error %08X", hr);
       }
     }
   }
-  if (shown > 0) {
+  if (leftToPlaceholder > 0 || changed > 0) {
+    Wh_Log(L"[IconRefresh] %d shown again after %d frames, %d left hidden "
+           L"behind the placeholder icon, %d changed meanwhile",
+           shown, g_taskButtonIconFramesTai, leftToPlaceholder, changed);
+  } else if (shown > 0) {
     Wh_Log(L"[IconRefresh] %d shown again after %d frames", shown,
            g_taskButtonIconFramesTai);
   }
+}
+// Gives the icon back to a button that shows neither it nor DefaultIcon (see
+// TaskButtonIconStateTai). Only a collapsed value set on the icon itself is
+// cleared, and only a few times a minute per icon, in case Windows ever hides
+// an icon that way on purpose. Returns whether it cleared one.
+bool RepairHiddenTaskButtonIconTai(TaskButtonIconStateTai* state,
+                                   Controls::Image const& icon,
+                                   FrameworkElement const& iconPanel,
+                                   FrameworkElement const& button,
+                                   bool log) {
+  if (GetLocalVisibilityTai(icon) != Visibility::Collapsed) {
+    return false;
+  }
+  // Without the placeholder this isn't the template described above.
+  auto defaultIcon = FindDefaultTaskButtonIconTai(iconPanel);
+  if (!defaultIcon) {
+    static bool logged = false;
+    if (!std::exchange(logged, true)) {
+      Wh_Log(L"[IconRefresh] %s: no DefaultIcon in the button, hidden icons "
+             L"aren't repaired",
+             GetTaskButtonNameTai(button).c_str());
+    }
+    return false;
+  }
+  if (defaultIcon.Visibility() == Visibility::Visible) {
+    return false;
+  }
+  if (state) {
+    const auto now = std::chrono::steady_clock::now();
+    if (now - state->repairWindowStart >= kTaskButtonIconRepairWindowTai) {
+      state->repairWindowStart = now;
+      state->repairs = 0;
+    }
+    if (state->repairs >= kTaskButtonIconRepairsPerWindowTai) {
+      return false;
+    }
+    if (++state->repairs == kTaskButtonIconRepairsPerWindowTai) {
+      Wh_Log(L"[IconRefresh] %s: icon repaired %d times within a minute, "
+             L"left alone for the rest of it",
+             GetTaskButtonNameTai(button).c_str(),
+             kTaskButtonIconRepairsPerWindowTai);
+    }
+  }
+  icon.ClearValue(UIElement::VisibilityProperty());
+  if (log) {
+    Wh_Log(L"[IconRefresh] %s: icon was left hidden (DefaultIconStates %s), "
+           L"%s",
+           GetTaskButtonNameTai(button).c_str(),
+           DescribeDefaultIconStateTai(iconPanel).c_str(),
+           icon.Visibility() == Visibility::Visible ? L"shown again"
+                                                    : L"still hidden");
+  }
+  return true;
 }
 // Shows the collapsed icons again once kTaskButtonIconHiddenFramesTai frames
 // have been drawn since the last one was collapsed.
@@ -9460,8 +9601,14 @@ void ScanTaskButtonIconsTai(TaskButtonIconTrackerTai& tracker,
     auto source = icon.Source();
     const bool newImage = source != state.source;
     state.source = source;
-    if (!source || !(cameBack || newImage) ||
-        icon.Visibility() != Visibility::Visible) {
+    if (!source) {
+      return false;
+    }
+    if (icon.Visibility() != Visibility::Visible) {
+      RepairHiddenTaskButtonIconTai(&state, icon, iconPanel, child, true);
+      return false;
+    }
+    if (!(cameBack || newImage)) {
       return false;
     }
     // A plain value is put back afterwards, but setting a bound visibility
@@ -9475,18 +9622,12 @@ void ScanTaskButtonIconsTai(TaskButtonIconTrackerTai& tracker,
     state.collapsed = true;
     icon.Visibility(Visibility::Collapsed);
     ScheduleShowingTaskButtonIconsTai();
-    std::wstring name;
     std::wstring image;
     try {
-      name = winrt::unbox_value_or<winrt::hstring>(
-                 child.GetValue(
-                     Automation::AutomationProperties::NameProperty()),
-                 L"")
-                 .c_str();
       image = DescribeTaskButtonIconSourceTai(source);
     } catch (...) {
     }
-    Wh_Log(L"[IconRefresh] %s: %s (%s)", name.c_str(),
+    Wh_Log(L"[IconRefresh] %s: %s (%s)", GetTaskButtonNameTai(child).c_str(),
            newImage ? L"new image" : L"back on screen", image.c_str());
     return false;
   });
@@ -9530,6 +9671,29 @@ void TrackTaskButtonIconsTai(FrameworkElement const& repeater) {
       });
   Wh_Log(L"[IconRefresh] watching TaskbarFrameRepeater");
 }
+// Gives every hidden icon of the repeater back, also on the buttons it keeps
+// off screen for reuse, which the scan doesn't visit.
+void RepairAllHiddenTaskButtonIconsTai(FrameworkElement const& repeater) {
+  int repaired = 0;
+  EnumChildElements(repeater, [&repaired](FrameworkElement child) {
+    if (winrt::get_class_name(child) != L"Taskbar.TaskListButton") {
+      return false;
+    }
+    auto iconPanel = FindChildByName(child, L"IconPanel");
+    auto icon = iconPanel
+        ? FindChildByName(iconPanel, L"Icon").try_as<Controls::Image>()
+        : nullptr;
+    if (icon && icon.Visibility() != Visibility::Visible &&
+        RepairHiddenTaskButtonIconTai(nullptr, icon, iconPanel, child,
+                                      false)) {
+      repaired++;
+    }
+    return false;
+  });
+  if (repaired > 0) {
+    Wh_Log(L"[IconRefresh] %d hidden icons given back", repaired);
+  }
+}
 // Removes the handlers and shows any icon still collapsed, so it has to run on
 // the taskbar thread.
 void RestoreTaskButtonIconsTai() {
@@ -9540,6 +9704,17 @@ void RestoreTaskButtonIconsTai() {
     tracker.layoutUpdatedRevoker.revoke();
   }
   ShowCollapsedTaskButtonIconsTai();
+  // No icon is to stay hidden once the mod is gone.
+  for (auto& tracker : *g_taskButtonIconTrackersTai) {
+    try {
+      if (auto repeater = tracker.repeater.get()) {
+        RepairAllHiddenTaskButtonIconsTai(repeater);
+      }
+    } catch (...) {
+      HRESULT hr = winrt::to_hresult();
+      Wh_Log(L"[IconRefresh] repair error %08X", hr);
+    }
+  }
   g_taskButtonIconTrackersTai.reset();
 }
 struct ChildLayoutObservationTai {
