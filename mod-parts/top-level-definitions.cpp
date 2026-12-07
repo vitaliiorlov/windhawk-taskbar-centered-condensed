@@ -333,11 +333,20 @@ HMONITOR ResolveFlyoutMonitorTai(HWND flyoutWindow, FlyoutKindTai kind) {
 // or lands a fraction of a millisecond later, well before the window's first
 // frame. A thread that doesn't answer in time applies the move when it runs
 // again. While waiting, this thread handles messages sent to it, as it did
-// inside SetWindowPos.
+// inside SetWindowPos. A queued move can land after the window's own moves
+// and resizes, so the size is only passed on when it changes: Search sizes
+// its window once, the first time it's shown, and a queued move that passed
+// on the size read before that would make the window cover the monitor again,
+// for good.
 void MoveFlyoutWindowTai(HWND window, int x, int y, int cx, int cy) {
   constexpr UINT kCatchUpTimeoutMs = 250;
-  SetWindowPos(window, nullptr, x, y, cx, cy,
-               SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+  UINT flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+  RECT rect;
+  if (GetWindowRect(window, &rect) && rect.right - rect.left == cx &&
+      rect.bottom - rect.top == cy) {
+    flags |= SWP_NOSIZE;
+  }
+  SetWindowPos(window, nullptr, x, y, cx, cy, flags);
   SendMessageTimeoutW(window, WM_NULL, 0, 0, SMTO_NORMAL | SMTO_ABORTIFHUNG,
                       kCatchUpTimeoutMs, nullptr);
 }

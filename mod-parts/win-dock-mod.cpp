@@ -2383,6 +2383,16 @@ void RestoreTrayItemTransformsTai() {
 // was auto-hidden). So the refresh leaves an icon to Windows while DefaultIcon
 // is shown, and the scan gives the icon back to a button that shows neither
 // (RepairHiddenTaskButtonIconTai), also to buttons left so by 1.5.282.
+//
+// Windows slides the icon of a new button in from below its place: it sets
+// the Icon element's Translation to an offset and animates it back to zero
+// (SharedAnimations::StartItemEntranceAnimation in Taskbar.View.dll), at the
+// moment the refresh collapses a button that has just come on screen. Collapsed
+// meanwhile, the icon could stay at that offset, below its place, where the
+// island cut it off: an empty slot with a sliver of the icon at its bottom edge,
+// seen while many windows were opening. So an icon with an offset isn't
+// collapsed, and one still offset well after its slide should have ended is put
+// back in place (CheckSlidingTaskButtonIconsTai).
 struct TaskButtonIconStateTai {
   winrt::weak_ref<Controls::Image> icon;
   // The image last seen, held so its address can't be reused by another one.
@@ -2395,6 +2405,10 @@ struct TaskButtonIconStateTai {
   // RepairHiddenTaskButtonIconTai's limit: repairs since repairWindowStart.
   std::chrono::steady_clock::time_point repairWindowStart{};
   int repairs{0};
+  // Since when the icon has been seen with an offset, sliding in, if it has.
+  std::optional<std::chrono::steady_clock::time_point> slidingSince;
+  // The icon's button, for the log.
+  winrt::weak_ref<FrameworkElement> button;
 };
 
 struct TaskButtonIconTrackerTai {
@@ -2413,11 +2427,17 @@ struct TaskButtonIconTrackerTai {
 [[clang::no_destroy]] std::optional<std::list<TaskButtonIconTrackerTai>>
     g_taskButtonIconTrackersTai{std::in_place};
 
-// While icons are collapsed: the CompositionTarget::Rendering handler that
-// shows them again, and the frames it has seen since the last one collapsed.
+// While icons are collapsed or sliding in: the CompositionTarget::Rendering
+// handler that shows them again and checks the sliding ones, and the frames it
+// has seen since the last one collapsed.
 winrt::event_token g_taskButtonIconRenderingTokenTai{};
 int g_taskButtonIconFramesTai = 0;
 constexpr int kTaskButtonIconHiddenFramesTai = 2;
+bool g_taskButtonIconsCollapsedTai = false;
+int g_taskButtonIconsSlidingTai = 0;
+// Windows' slide takes about half a second, delay included. An icon still
+// offset after this long is put back in place.
+constexpr auto kTaskButtonIconSlideTimeTai = std::chrono::milliseconds(1500);
 // RepairHiddenTaskButtonIconTai gives up on an icon repaired this often within
 // kTaskButtonIconRepairWindowTai.
 constexpr int kTaskButtonIconRepairsPerWindowTai = 3;
@@ -2497,8 +2517,7 @@ TaskButtonIconShowResultTai ShowRefreshedTaskButtonIconTai(
   return TaskButtonIconShowResultTai::kShown;
 }
 
-// Shows every icon the refresh collapsed, and removes the Rendering handler.
-void ShowCollapsedTaskButtonIconsTai() {
+void RemoveTaskButtonIconRenderingTai() {
   if (g_taskButtonIconRenderingTokenTai) {
     try {
       Media::CompositionTarget::Rendering(
@@ -2508,9 +2527,41 @@ void ShowCollapsedTaskButtonIconsTai() {
       Wh_Log(L"[IconRefresh] Rendering removal error %08X", hr);
     }
   }
+}
+
+void EnsureTaskButtonIconRenderingTai();
+
+// Whether Windows has the icon offset from its place, sliding it in (see
+// TaskButtonIconStateTai).
+bool IsTaskButtonIconOffsetTai(winrt::Windows::Foundation::Numerics::float3 const& t) {
+  constexpr float kTolerance = 0.01f;
+  return std::abs(t.x) > kTolerance || std::abs(t.y) > kTolerance ||
+         std::abs(t.z) > kTolerance;
+}
+
+// Watches an icon Windows is sliding in, if it is. Returns whether it is.
+bool StartWatchingSlidingTaskButtonIconTai(TaskButtonIconStateTai& state,
+                                           Controls::Image const& icon) {
+  if (state.slidingSince) {
+    return true;
+  }
+  const auto translation = icon.Translation();
+  if (!IsTaskButtonIconOffsetTai(translation)) {
+    return false;
+  }
+  state.slidingSince = std::chrono::steady_clock::now();
+  g_taskButtonIconsSlidingTai++;
+  EnsureTaskButtonIconRenderingTai();
+  return true;
+}
+
+// Shows every icon the refresh collapsed.
+void ShowCollapsedTaskButtonIconsTai() {
+  g_taskButtonIconsCollapsedTai = false;
   if (!g_taskButtonIconTrackersTai) {
     return;
   }
+  int sliding = 0;
   int shown = 0;
   int leftToPlaceholder = 0;
   int changed = 0;
@@ -2524,6 +2575,10 @@ void ShowCollapsedTaskButtonIconsTai() {
           switch (ShowRefreshedTaskButtonIconTai(state, icon)) {
             case TaskButtonIconShowResultTai::kShown:
               shown++;
+              // Windows may have started sliding it in while it was hidden.
+              if (StartWatchingSlidingTaskButtonIconTai(state, icon)) {
+                sliding++;
+              }
               break;
             case TaskButtonIconShowResultTai::kLeftToPlaceholder:
               leftToPlaceholder++;
@@ -2551,6 +2606,10 @@ void ShowCollapsedTaskButtonIconsTai() {
   } else if (shown > 0) {
     Wh_Log(L"[IconRefresh] %d shown again after %d frames", shown,
            g_taskButtonIconFramesTai);
+  }
+  if (sliding > 0) {
+    Wh_Log(L"[IconRefresh] Windows started sliding %d of them in meanwhile",
+           sliding);
   }
 }
 
@@ -2608,27 +2667,94 @@ bool RepairHiddenTaskButtonIconTai(TaskButtonIconStateTai* state,
   return true;
 }
 
-// Shows the collapsed icons again once kTaskButtonIconHiddenFramesTai frames
-// have been drawn since the last one was collapsed.
-void ScheduleShowingTaskButtonIconsTai() {
-  g_taskButtonIconFramesTai = 0;
+// Stops watching the icons that have slid in, and puts back in place the ones
+// still offset kTaskButtonIconSlideTimeTai after they were first seen so.
+void CheckSlidingTaskButtonIconsTai() {
+  int sliding = 0;
+  if (g_taskButtonIconTrackersTai) {
+    const auto now = std::chrono::steady_clock::now();
+    for (auto& tracker : *g_taskButtonIconTrackersTai) {
+      for (auto& [key, state] : tracker.icons) {
+        if (!state.slidingSince) {
+          continue;
+        }
+        try {
+          auto icon = state.icon.get();
+          if (!icon) {
+            state.slidingSince.reset();
+            continue;
+          }
+          const auto elapsedMs =
+              std::chrono::duration_cast<std::chrono::milliseconds>(
+                  now - *state.slidingSince)
+                  .count();
+          const auto translation = icon.Translation();
+          auto button = state.button.get();
+          if (!IsTaskButtonIconOffsetTai(translation)) {
+            state.slidingSince.reset();
+            Wh_Log(L"[IconRefresh] %s: slid in within %lld ms",
+                   button ? GetTaskButtonNameTai(button).c_str() : L"?",
+                   static_cast<long long>(elapsedMs));
+            continue;
+          }
+          if (now - *state.slidingSince < kTaskButtonIconSlideTimeTai) {
+            sliding++;
+            continue;
+          }
+          state.slidingSince.reset();
+          icon.Translation({0.0f, 0.0f, 0.0f});
+          Wh_Log(L"[IconRefresh] %s: icon still (%.1f, %.1f) off its place "
+                 L"after %lld ms, put back",
+                 button ? GetTaskButtonNameTai(button).c_str() : L"?",
+                 translation.x, translation.y,
+                 static_cast<long long>(elapsedMs));
+        } catch (...) {
+          state.slidingSince.reset();
+          HRESULT hr = winrt::to_hresult();
+          Wh_Log(L"[IconRefresh] slide check error %08X", hr);
+        }
+      }
+    }
+  }
+  g_taskButtonIconsSlidingTai = sliding;
+}
+
+// Every frame while icons are collapsed or sliding in: shows the collapsed
+// ones again once kTaskButtonIconHiddenFramesTai frames have been drawn since
+// the last one was collapsed, and checks the sliding ones.
+void EnsureTaskButtonIconRenderingTai() {
   if (g_taskButtonIconRenderingTokenTai) {
     return;
   }
   g_taskButtonIconRenderingTokenTai = Media::CompositionTarget::Rendering(
       [](winrt::Windows::Foundation::IInspectable const&,
          winrt::Windows::Foundation::IInspectable const&) {
-        if (g_unloading ||
-            ++g_taskButtonIconFramesTai < kTaskButtonIconHiddenFramesTai) {
+        if (g_unloading) {
           return;
         }
         try {
-          ShowCollapsedTaskButtonIconsTai();
+          if (g_taskButtonIconsCollapsedTai &&
+              ++g_taskButtonIconFramesTai >= kTaskButtonIconHiddenFramesTai) {
+            ShowCollapsedTaskButtonIconsTai();
+          }
+          if (g_taskButtonIconsSlidingTai > 0) {
+            CheckSlidingTaskButtonIconsTai();
+          }
+          if (!g_taskButtonIconsCollapsedTai &&
+              g_taskButtonIconsSlidingTai == 0) {
+            RemoveTaskButtonIconRenderingTai();
+          }
         } catch (...) {
           HRESULT hr = winrt::to_hresult();
           Wh_Log(L"[IconRefresh] Rendering error %08X", hr);
         }
       });
+}
+
+void ScheduleShowingTaskButtonIconsTai() {
+  g_taskButtonIconFramesTai = 0;
+  g_taskButtonIconsCollapsedTai = true;
+  EnsureTaskButtonIconRenderingTai();
 }
 
 // For the log: the kind of image, and its size in pixels when it has one.
@@ -2691,6 +2817,13 @@ void ScanTaskButtonIconsTai(TaskButtonIconTrackerTai& tracker,
       return false;
     }
     if (!(cameBack || newImage)) {
+      return false;
+    }
+    state.button = winrt::make_weak(child);
+    if (StartWatchingSlidingTaskButtonIconTai(state, icon)) {
+      Wh_Log(L"[IconRefresh] %s: %s, left alone while Windows slides it in",
+             GetTaskButtonNameTai(child).c_str(),
+             newImage ? L"new image" : L"back on screen");
       return false;
     }
     // A plain value is put back afterwards, but setting a bound visibility
@@ -2788,7 +2921,11 @@ void RestoreTaskButtonIconsTai() {
   for (auto& tracker : *g_taskButtonIconTrackersTai) {
     tracker.layoutUpdatedRevoker.revoke();
   }
+  RemoveTaskButtonIconRenderingTai();
   ShowCollapsedTaskButtonIconsTai();
+  // Icons overdue are put back in place, ones still sliding in left to Windows.
+  CheckSlidingTaskButtonIconsTai();
+  g_taskButtonIconsSlidingTai = 0;
   // No icon is to stay hidden once the mod is gone.
   for (auto& tracker : *g_taskButtonIconTrackersTai) {
     try {
@@ -2822,6 +2959,7 @@ struct ChildrenLayoutMeasurementTai {
   double rightMostEdge{0.0};
   int validChildrenCount{0};
   int visualChildCount{0};
+  int parkedChildCount{0};
 };
 
 ChildrenLayoutMeasurementTai CaptureChildrenLayoutTai(
@@ -2854,7 +2992,20 @@ ChildrenLayoutMeasurementTai CaptureChildrenLayoutTai(
     }
     observation.isStartButton =
         IsStartButtonElement(observation.element, observation.className);
-    if (observation.className != L"Taskbar.AugmentedEntryPointButton") {
+    // Fork addition: the repeater keeps the buttons of closed windows as
+    // children to reuse them, parked off screen (see ScanTaskButtonIconsTai).
+    // They aren't in the row, so they don't count towards the virtual surface.
+    // Counted, they kept the surface as wide as the most buttons ever open, so
+    // after 50 windows had been opened and closed it stayed 2500 wider than
+    // the row until Explorer restarted, and flyouts that Windows places from
+    // the buttons' layout positions, such as Task View's desktop previews,
+    // opened far from their buttons. They stay in children, which the styling
+    // and the row measurement go through and judge by position themselves.
+    const auto offset = observation.element.ActualOffset();
+    if (std::isfinite(offset.x) && offset.x < -kLayoutToleranceDip) {
+      measurement.visualChildCount--;
+      measurement.parkedChildCount++;
+    } else if (observation.className != L"Taskbar.AugmentedEntryPointButton") {
       const double actualWidth = observation.element.ActualWidth();
       if (std::isfinite(actualWidth) && actualWidth > 0.0) {
         measurement.capturedContentWidth += actualWidth;
@@ -6101,12 +6252,13 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
   }
   signed int userDefinedTaskbarOffsetY = (g_settings.userDefinedFlatTaskbarBottomCorners || g_settings.userDefinedFullWidthTaskbarBackground) ? 0 : g_settings.userDefinedTaskbarOffsetY;
   if (ShouldLogTaskbarGeometry(isOverflowing || taskbarLayoutIsEdgeClamped || taskbarLayoutIsTrayConstrained || useStableStartButtonAnchor || targetTaskbarIslandScale < 0.999f || forceStyleApply || invalidateDimensionsThisPass)) {
-    Wh_Log(L"[TBGEOM] virtualSurface=%d virtualWidth=%.2f actualRepeaterWidth=%.2f layoutSurfaceWidth=%.2f overflowSuppressed=%d",
+    Wh_Log(L"[TBGEOM] virtualSurface=%d virtualWidth=%.2f actualRepeaterWidth=%.2f layoutSurfaceWidth=%.2f overflowSuppressed=%d parkedButtons=%d",
            useVirtualTaskbarSurface ? 1 : 0,
            taskbarVirtualSurfaceWidth,
            taskbarFrameRepeater.ActualWidth(),
            taskbarLayoutSurfaceWidth,
-           (overflowButton && useVirtualTaskbarSurface) ? 1 : 0);
+           (overflowButton && useVirtualTaskbarSurface) ? 1 : 0,
+           taskbarChildrenMeasurement.parkedChildCount);
     Wh_Log(L"[TBGEOM] scale target=%.4f centerX=%.2f rawBg=[%.2f..%.2f] scaledBg=[%.2f..%.2f]",
            targetTaskbarIslandScale,
            targetScaleCenterScreenX,

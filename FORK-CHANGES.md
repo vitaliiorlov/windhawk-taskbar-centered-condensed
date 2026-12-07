@@ -268,6 +268,39 @@ See the [README](README.md) for installing and building.
     clip keeps (see 1), until Explorer was restarted. The fork now paints
     that surface black each time a taskbar's clip changes.
 
+22. **Flyouts open at their buttons again after many windows were closed.**
+    The mod lays the taskbar's row of buttons out on a surface wider than
+    the screen, sized from the buttons in it, so that Windows has room for
+    every button. Windows keeps the buttons of closed windows to reuse them,
+    parked off screen, and the mod counted those too. So the surface stayed
+    as wide as it was with the most windows open: after 50 windows were
+    opened and closed, about 2500 wider than the row, until Explorer was
+    restarted. Flyouts that Windows places from the buttons' positions then
+    opened far from them, such as Task View's desktop previews at the right
+    edge of the screen. The fork leaves parked buttons out.
+
+23. **Search no longer gets stuck opening in the screen's top-left corner.**
+    Search's window covers the whole screen until Search sizes it to its
+    panel, which it does once, the first time it opens. The mod moved the
+    window just before it showed, and that move also passed on the size
+    it had read. Its move is queued so that Explorer doesn't wait on
+    Search, so it could land after Search had sized the window and make it
+    cover the screen again. Search never sizes it again, so its panel
+    opened in the top-left corner until Search's process restarted. The
+    fork now only passes a window's size on when it changes it, and leaves
+    a window that still covers the screen where Windows puts it.
+
+24. **New buttons no longer leave an empty slot while many apps open.**
+    Windows slides the icon of a new button up into place from below. The
+    fork's brief hiding of icons (see 20) also covers new buttons, and when
+    it caught an icon as its slide began, the icon could stop below its
+    place, where the island cut it off: an empty slot with a sliver of the
+    icon at its bottom edge, seen while 50 windows were opening. The fork
+    now leaves an icon alone while Windows slides it in, and puts an icon
+    back in place if it is still off its place well after its slide should
+    have ended. Windows doesn't slide icons in on a virtual desktop switch,
+    so the fix for 20 works there as before.
+
 Everything else — the island auto-scaling, the WindhawkBlur engine, the
 Y-above-taskbar clamp and Notification-Center detection — is upstream's
 code, used as-is. Earlier versions of this fork carried their own
