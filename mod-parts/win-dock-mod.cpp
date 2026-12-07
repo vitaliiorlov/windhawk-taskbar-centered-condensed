@@ -5119,6 +5119,129 @@ static bool HookStartMenuMonitorTai(HMODULE twinuiPcshellModule) {
   return hooked;
 }
 
+// Fork addition: Task View's desktop previews open above the taskbar on every
+// monitor.
+//
+// Hovering Task View opens the previews anchored to the Task View button:
+// VirtualDesktopSwitcherHost::PositionVirtualDesktopSwitcher asks
+// TaskbarLayout::GetShellViewButtonBoundsInRawPixels for the button's rect on
+// screen (ShellView 3; Search asks for 1) and anchors the previews to its
+// middle. The taskbar reports that rect when the button moves within the
+// taskbar, as it does on a centred taskbar whenever a window opens or closes,
+// and works out its screen position at that moment, from where the taskbar
+// window is (TaskbarModel::SetShellViewButtonBounds in taskbar.dll). An
+// auto-hidden taskbar is parked off its monitor but for 2 px, so a button that
+// moved meanwhile was recorded a taskbar's height too low, below the screen's
+// edge. The previews then opened at the very bottom of the screen, over the
+// taskbar, until the button moved again while the taskbar was shown. Seen on a
+// secondary monitor, whose taskbar stays hidden while the main one is used.
+//
+// So while the taskbar is all on its monitor, as it is when the previews open
+// over it, a recorded rect that lies off it is moved onto the taskbar's
+// middle, keeping its size and horizontal place. While the taskbar is hidden
+// or sliding, Windows' rect is kept.
+using TaskbarLayout_GetShellViewButtonBoundsInRawPixels_t =
+    void**(WINAPI*)(void const* pThis,
+                    void** result,
+                    unsigned __int64 monitor,
+                    int const* shellView);
+static TaskbarLayout_GetShellViewButtonBoundsInRawPixels_t
+    TaskbarLayout_GetShellViewButtonBoundsInRawPixels_Original = nullptr;
+
+constexpr int kShellViewTaskViewTai = 3;
+
+// Moves a Task View button rect that was recorded while its taskbar was parked
+// off its monitor onto the taskbar. Returns whether it moved it. The monitor is
+// the taskbar's, as taskbar.dll reported it (TaskbarHost::UpdateMonitorHandle).
+static bool PlaceTaskViewButtonRectTai(winrt::Windows::Foundation::Rect& rect,
+                                       HMONITOR monitor) {
+  // The rects are in raw pixels, and so is everything here, whatever the
+  // calling thread's DPI awareness.
+  struct ThreadDpiAwarenessScopeTai {
+    DPI_AWARENESS_CONTEXT previous = SetThreadDpiAwarenessContext(
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    ~ThreadDpiAwarenessScopeTai() {
+      if (previous) {
+        SetThreadDpiAwarenessContext(previous);
+      }
+    }
+  } threadDpiAwarenessScope;
+  MONITORINFO monitorInfo{.cbSize = sizeof(MONITORINFO)};
+  if (rect.Width <= 0 || rect.Height <= 0 || !monitor ||
+      !GetMonitorInfoW(monitor, &monitorInfo)) {
+    return false;
+  }
+  const std::wstring monitorName = GetMonitorName(monitor);
+  HWND taskbarWindow = FindTaskbarWindowForMonitorTai(monitorName);
+  RECT windowRect{};
+  if (!taskbarWindow || !GetWindowRect(taskbarWindow, &windowRect)) {
+    return false;
+  }
+  const float centerY = rect.Y + rect.Height / 2;
+  const bool onTaskbar =
+      centerY >= windowRect.top && centerY < windowRect.bottom;
+  const bool shown = IsTaskbarWindowOnItsMonitorTai(taskbarWindow, windowRect);
+  // Only a taskbar along the top or bottom edge slides up or down to hide.
+  const bool horizontal = windowRect.right - windowRect.left >
+                          windowRect.bottom - windowRect.top;
+  Wh_Log(L"[TaskView] %s: button recorded at y %.0f-%.0f, taskbar at %ld-%ld%s",
+         monitorName.c_str(), rect.Y, rect.Y + rect.Height, windowRect.top,
+         windowRect.bottom, shown ? L"" : L" (not all on its monitor)");
+  if (onTaskbar || !shown || !horizontal) {
+    return false;
+  }
+  const float y =
+      (windowRect.top + windowRect.bottom) / 2.0f - rect.Height / 2;
+  Wh_Log(L"[TaskView] %s: that's off the taskbar, moved to y %.0f",
+         monitorName.c_str(), y);
+  rect.Y = y;
+  return true;
+}
+
+void** WINAPI TaskbarLayout_GetShellViewButtonBoundsInRawPixels_Hook(
+    void const* pThis,
+    void** result,
+    unsigned __int64 monitor,
+    int const* shellView) {
+  g_hookCallCounter++;
+  void** returned = TaskbarLayout_GetShellViewButtonBoundsInRawPixels_Original(
+      pThis, result, monitor, shellView);
+  if (!g_unloading && result && *result && shellView &&
+      *shellView == kShellViewTaskViewTai) {
+    try {
+      using winrt::Windows::Foundation::IReference;
+      using winrt::Windows::Foundation::Rect;
+      IReference<Rect> bounds{nullptr};
+      winrt::copy_from_abi(bounds, *result);
+      Rect rect = bounds.Value();
+      if (PlaceTaskViewButtonRectTai(
+              rect, reinterpret_cast<HMONITOR>(
+                        static_cast<ULONG_PTR>(monitor)))) {
+        auto placed = winrt::box_value(rect).as<IReference<Rect>>();
+        // The caller gets the moved rect in place of Windows' own.
+        static_cast<::IUnknown*>(*result)->Release();
+        *result = winrt::detach_abi(placed);
+      }
+    } catch (...) {
+      // Keep Windows' rect: an exception must not unwind into Explorer.
+    }
+  }
+  g_hookCallCounter--;
+  return returned;
+}
+
+static bool HookTaskViewButtonBoundsTai(HMODULE twinuiPcshellModule) {
+  WindhawkUtils::SYMBOL_HOOK twinuiPcshellHooks[] = {
+      {{LR"(public: __cdecl winrt::impl::consume_WindowsUdk_UI_Shell_ITaskbarLayout<struct winrt::WindowsUdk::UI::Shell::ITaskbarLayout>::GetShellViewButtonBoundsInRawPixels(unsigned __int64,enum winrt::WindowsUdk::UI::Shell::ShellView const &)const )"},
+       &TaskbarLayout_GetShellViewButtonBoundsInRawPixels_Original,
+       TaskbarLayout_GetShellViewButtonBoundsInRawPixels_Hook},
+  };
+  const bool hooked = HookSymbolsTai(
+      twinuiPcshellModule, twinuiPcshellHooks, ARRAYSIZE(twinuiPcshellHooks));
+  Wh_Log(L"[TaskView] button bounds hook %s", hooked ? L"set" : L"unavailable");
+  return hooked;
+}
+
 static bool HookNotificationCenterViewPositionTai(HMODULE twinuiPcshellModule) {
   WindhawkUtils::SYMBOL_HOOK twinuiPcshellHooks[] = {
       {{LR"(private: long __cdecl CActionCenterExperienceManager::GetViewPosition(struct tagRECT &))"},
@@ -5129,10 +5252,12 @@ static bool HookNotificationCenterViewPositionTai(HMODULE twinuiPcshellModule) {
       twinuiPcshellModule, twinuiPcshellHooks, ARRAYSIZE(twinuiPcshellHooks));
   Wh_Log(L"[NotificationCenter] GetViewPosition hook %s",
          hooked ? L"set" : L"unavailable");
-  // Fork addition: see ImmersiveMonitorHelper_AdjustMonitorConnectedIfNeeded_Hook.
-  // Hooked separately so that either can be missing on a Windows build.
+  // Fork additions: see ImmersiveMonitorHelper_AdjustMonitorConnectedIfNeeded_Hook
+  // and TaskbarLayout_GetShellViewButtonBoundsInRawPixels_Hook. Hooked
+  // separately so that any of them can be missing on a Windows build.
   const bool startMenuHooked = HookStartMenuMonitorTai(twinuiPcshellModule);
-  return hooked || startMenuHooked;
+  const bool taskViewHooked = HookTaskViewButtonBoundsTai(twinuiPcshellModule);
+  return hooked || startMenuHooked || taskViewHooked;
 }
 
 // A Win32 thread and event rather than std::thread: a std::thread still
