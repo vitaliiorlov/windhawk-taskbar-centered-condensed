@@ -268,6 +268,17 @@ See the [README](README.md) for installing and building.
     clip keeps (see 1), until Explorer was restarted. The fork now paints
     that surface black each time a taskbar's clip changes.
 
+22. **Flyouts open at their buttons again after many windows were closed.**
+    The mod lays the taskbar's row of buttons out on a surface wider than
+    the screen, sized from the buttons in it, so that Windows has room for
+    every button. Windows keeps the buttons of closed windows to reuse them,
+    parked off screen, and the mod counted those too. So the surface stayed
+    as wide as it was with the most windows open: after 50 windows were
+    opened and closed, about 2500 wider than the row, until Explorer was
+    restarted. Flyouts that Windows places from the buttons' positions then
+    opened far from them, such as Task View's desktop previews at the right
+    edge of the screen. The fork leaves parked buttons out.
+
 Everything else — the island auto-scaling, the WindhawkBlur engine, the
 Y-above-taskbar clamp and Notification-Center detection — is upstream's
 code, used as-is. Earlier versions of this fork carried their own
