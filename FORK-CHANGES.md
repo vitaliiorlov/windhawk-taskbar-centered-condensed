@@ -290,6 +290,17 @@ See the [README](README.md) for installing and building.
     fork now only passes a window's size on when it changes it, and leaves
     a window that still covers the screen where Windows puts it.
 
+24. **New buttons no longer leave an empty slot while many apps open.**
+    Windows slides the icon of a new button up into place from below. The
+    fork's brief hiding of icons (see 20) also covers new buttons, and when
+    it caught an icon as its slide began, the icon could stop below its
+    place, where the island cut it off: an empty slot with a sliver of the
+    icon at its bottom edge, seen while 50 windows were opening. The fork
+    now leaves an icon alone while Windows slides it in, and puts an icon
+    back in place if it is still off its place well after its slide should
+    have ended. Windows doesn't slide icons in on a virtual desktop switch,
+    so the fix for 20 works there as before.
+
 Everything else — the island auto-scaling, the WindhawkBlur engine, the
 Y-above-taskbar clamp and Notification-Center detection — is upstream's
 code, used as-is. Earlier versions of this fork carried their own
