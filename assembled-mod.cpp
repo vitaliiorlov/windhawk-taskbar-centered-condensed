@@ -2,7 +2,7 @@
 // @id              taskbar-dock-like-vo
 // @name            TAI (taskbar as island) for Windows 11 - vo fork
 // @description     Centers and floats the taskbar as an animated dock. Fork changes are linked under Details.
-// @version         1.5.284-vo
+// @version         1.5.285-vo
 // @author          vitaliiorlov (fork of DarkionAvey)
 // @github          https://github.com/vitaliiorlov/windhawk-taskbar-centered-condensed
 // @include         explorer.exe
@@ -783,11 +783,20 @@ HMONITOR ResolveFlyoutMonitorTai(HWND flyoutWindow, FlyoutKindTai kind) {
 // or lands a fraction of a millisecond later, well before the window's first
 // frame. A thread that doesn't answer in time applies the move when it runs
 // again. While waiting, this thread handles messages sent to it, as it did
-// inside SetWindowPos.
+// inside SetWindowPos. A queued move can land after the window's own moves
+// and resizes, so the size is only passed on when it changes: Search sizes
+// its window once, the first time it's shown, and a queued move that passed
+// on the size read before that would make the window cover the monitor again,
+// for good.
 void MoveFlyoutWindowTai(HWND window, int x, int y, int cx, int cy) {
   constexpr UINT kCatchUpTimeoutMs = 250;
-  SetWindowPos(window, nullptr, x, y, cx, cy,
-               SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+  UINT flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+  RECT rect;
+  if (GetWindowRect(window, &rect) && rect.right - rect.left == cx &&
+      rect.bottom - rect.top == cy) {
+    flags |= SWP_NOSIZE;
+  }
+  SetWindowPos(window, nullptr, x, y, cx, cy, flags);
   SendMessageTimeoutW(window, WM_NULL, 0, 0, SMTO_NORMAL | SMTO_ABORTIFHUNG,
                       kCatchUpTimeoutMs, nullptr);
 }
@@ -5797,6 +5806,21 @@ if (target == DwmTarget::StartMenu) {
     x = monitorLeft;
   }
 } else if (target == DwmTarget::SearchHost) {
+  // Fork addition: Search's window covers the monitor until Search sizes it
+  // to its panel, once, the first time it's shown. Placed then, it could only
+  // go to the monitor's corner, and the queued move could land after Search
+  // had sized the window and size it back. Search never sizes it again, so
+  // the panel opened at the top left until SearchHost restarted. Such a window
+  // is left where Windows puts it; the next opens are placed as usual.
+  MONITORINFO windowMonitorInfo{.cbSize = sizeof(MONITORINFO)};
+  if (cx >= monitorInfo.rcMonitor.right - monitorInfo.rcMonitor.left ||
+      (windowMonitor && GetMonitorInfo(windowMonitor, &windowMonitorInfo) &&
+       targetRect.right - targetRect.left >=
+           windowMonitorInfo.rcMonitor.right - windowMonitorInfo.rcMonitor.left)) {
+    Wh_Log(L"[Flyout] Search window covers the monitor (%dx%d), left as is",
+           targetRect.right - targetRect.left, targetRect.bottom - targetRect.top);
+    return original();
+  }
   if (g_settings_startbuttonposition.startMenuOnTheLeft && !g_unloading) {
     g_searchMenuWnd = hwnd;
     g_searchMenuOriginalPos = x;
