@@ -301,6 +301,19 @@ See the [README](README.md) for installing and building.
     have ended. Windows doesn't slide icons in on a virtual desktop switch,
     so the fix for 20 works there as before.
 
+25. **Task View's desktop previews open above the taskbar on every monitor.**
+    Hovering Task View opens the previews above the Task View button, at the
+    place the taskbar last reported for it. The taskbar reports that place
+    when the button moves, as it does on a centered taskbar whenever a
+    window opens or closes, and works out where it is on screen from where
+    the taskbar window is at that moment. An auto-hidden taskbar is then
+    parked below the screen's edge, so a button that moved while its taskbar
+    was hidden was reported a taskbar's height too low, and the previews
+    opened at the very bottom of the screen, over the taskbar. This was seen
+    on a second monitor, whose taskbar stays hidden while the main one is in
+    use. While a taskbar is shown, the fork now moves such a place back onto
+    the taskbar.
+
 Everything else — the island auto-scaling, the WindhawkBlur engine, the
 Y-above-taskbar clamp and Notification-Center detection — is upstream's
 code, used as-is. Earlier versions of this fork carried their own
