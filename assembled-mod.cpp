@@ -2,7 +2,7 @@
 // @id              taskbar-dock-like-vo
 // @name            TAI (taskbar as island) for Windows 11 - vo fork
 // @description     Centers and floats the taskbar as an animated dock. Fork changes are linked under Details.
-// @version         1.5.283-vo
+// @version         1.5.284-vo
 // @author          vitaliiorlov (fork of DarkionAvey)
 // @github          https://github.com/vitaliiorlov/windhawk-taskbar-centered-condensed
 // @include         explorer.exe
@@ -9735,6 +9735,7 @@ struct ChildrenLayoutMeasurementTai {
   double rightMostEdge{0.0};
   int validChildrenCount{0};
   int visualChildCount{0};
+  int parkedChildCount{0};
 };
 ChildrenLayoutMeasurementTai CaptureChildrenLayoutTai(
     FrameworkElement const& element) {
@@ -9763,7 +9764,20 @@ ChildrenLayoutMeasurementTai CaptureChildrenLayoutTai(
     }
     observation.isStartButton =
         IsStartButtonElement(observation.element, observation.className);
-    if (observation.className != L"Taskbar.AugmentedEntryPointButton") {
+    // Fork addition: the repeater keeps the buttons of closed windows as
+    // children to reuse them, parked off screen (see ScanTaskButtonIconsTai).
+    // They aren't in the row, so they don't count towards the virtual surface.
+    // Counted, they kept the surface as wide as the most buttons ever open, so
+    // after 50 windows had been opened and closed it stayed 2500 wider than
+    // the row until Explorer restarted, and flyouts that Windows places from
+    // the buttons' layout positions, such as Task View's desktop previews,
+    // opened far from their buttons. They stay in children, which the styling
+    // and the row measurement go through and judge by position themselves.
+    const auto offset = observation.element.ActualOffset();
+    if (std::isfinite(offset.x) && offset.x < -kLayoutToleranceDip) {
+      measurement.visualChildCount--;
+      measurement.parkedChildCount++;
+    } else if (observation.className != L"Taskbar.AugmentedEntryPointButton") {
       const double actualWidth = observation.element.ActualWidth();
       if (std::isfinite(actualWidth) && actualWidth > 0.0) {
         measurement.capturedContentWidth += actualWidth;
@@ -12872,12 +12886,13 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
   }
   signed int userDefinedTaskbarOffsetY = (g_settings.userDefinedFlatTaskbarBottomCorners || g_settings.userDefinedFullWidthTaskbarBackground) ? 0 : g_settings.userDefinedTaskbarOffsetY;
   if (ShouldLogTaskbarGeometry(isOverflowing || taskbarLayoutIsEdgeClamped || taskbarLayoutIsTrayConstrained || useStableStartButtonAnchor || targetTaskbarIslandScale < 0.999f || forceStyleApply || invalidateDimensionsThisPass)) {
-    Wh_Log(L"[TBGEOM] virtualSurface=%d virtualWidth=%.2f actualRepeaterWidth=%.2f layoutSurfaceWidth=%.2f overflowSuppressed=%d",
+    Wh_Log(L"[TBGEOM] virtualSurface=%d virtualWidth=%.2f actualRepeaterWidth=%.2f layoutSurfaceWidth=%.2f overflowSuppressed=%d parkedButtons=%d",
            useVirtualTaskbarSurface ? 1 : 0,
            taskbarVirtualSurfaceWidth,
            taskbarFrameRepeater.ActualWidth(),
            taskbarLayoutSurfaceWidth,
-           (overflowButton && useVirtualTaskbarSurface) ? 1 : 0);
+           (overflowButton && useVirtualTaskbarSurface) ? 1 : 0,
+           taskbarChildrenMeasurement.parkedChildCount);
     Wh_Log(L"[TBGEOM] scale target=%.4f centerX=%.2f rawBg=[%.2f..%.2f] scaledBg=[%.2f..%.2f]",
            targetTaskbarIslandScale,
            targetScaleCenterScreenX,
