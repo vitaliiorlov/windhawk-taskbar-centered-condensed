@@ -279,6 +279,17 @@ See the [README](README.md) for installing and building.
     opened far from them, such as Task View's desktop previews at the right
     edge of the screen. The fork leaves parked buttons out.
 
+23. **Search no longer gets stuck opening in the screen's top-left corner.**
+    Search's window covers the whole screen until Search sizes it to its
+    panel, which it does once, the first time it opens. The mod moved the
+    window just before it showed, and that move also passed on the size
+    it had read. Its move is queued so that Explorer doesn't wait on
+    Search, so it could land after Search had sized the window and make it
+    cover the screen again. Search never sizes it again, so its panel
+    opened in the top-left corner until Search's process restarted. The
+    fork now only passes a window's size on when it changes it, and leaves
+    a window that still covers the screen where Windows puts it.
+
 Everything else — the island auto-scaling, the WindhawkBlur engine, the
 Y-above-taskbar clamp and Notification-Center detection — is upstream's
 code, used as-is. Earlier versions of this fork carried their own

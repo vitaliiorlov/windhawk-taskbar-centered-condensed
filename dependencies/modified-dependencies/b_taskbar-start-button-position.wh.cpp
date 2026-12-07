@@ -1592,6 +1592,21 @@ if (target == DwmTarget::StartMenu) {
     x = monitorLeft;
   }
 } else if (target == DwmTarget::SearchHost) {
+  // Fork addition: Search's window covers the monitor until Search sizes it
+  // to its panel, once, the first time it's shown. Placed then, it could only
+  // go to the monitor's corner, and the queued move could land after Search
+  // had sized the window and size it back. Search never sizes it again, so
+  // the panel opened at the top left until SearchHost restarted. Such a window
+  // is left where Windows puts it; the next opens are placed as usual.
+  MONITORINFO windowMonitorInfo{.cbSize = sizeof(MONITORINFO)};
+  if (cx >= monitorInfo.rcMonitor.right - monitorInfo.rcMonitor.left ||
+      (windowMonitor && GetMonitorInfo(windowMonitor, &windowMonitorInfo) &&
+       targetRect.right - targetRect.left >=
+           windowMonitorInfo.rcMonitor.right - windowMonitorInfo.rcMonitor.left)) {
+    Wh_Log(L"[Flyout] Search window covers the monitor (%dx%d), left as is",
+           targetRect.right - targetRect.left, targetRect.bottom - targetRect.top);
+    return original();
+  }
   if (g_settings_startbuttonposition.startMenuOnTheLeft && !g_unloading) {
     g_searchMenuWnd = hwnd;
     g_searchMenuOriginalPos = x;
