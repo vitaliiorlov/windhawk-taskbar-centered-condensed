@@ -1785,9 +1785,15 @@ static float GetRasterizationScale(FrameworkElement const& element) {
 
 using StartDocked__StartSizingFrame_UpdateWindowRegion_WithArgs_t = void(WINAPI*)(void* pThis, winrt::Windows::Foundation::Size param1);
 StartDocked__StartSizingFrame_UpdateWindowRegion_WithArgs_t StartDocked__StartSizingFrame_UpdateWindowRegion_WithArgs_Original;
+// Fork addition: set while the classic Start menu sets its window region, so
+// RecordStartMenuFrameFromRegionTai leaves that region to this hook, which
+// has handled the classic Start menu all along.
+thread_local bool g_inStartDockedUpdateWindowRegionTai = false;
 void WINAPI StartDocked__StartSizingFrame_UpdateWindowRegion_WithArgs_Hook(void* pThis, winrt::Windows::Foundation::Size param1) {
  if (StartDocked__StartSizingFrame_UpdateWindowRegion_WithArgs_Original) {
+    g_inStartDockedUpdateWindowRegionTai = true;
     StartDocked__StartSizingFrame_UpdateWindowRegion_WithArgs_Original(pThis, param1);
+    g_inStartDockedUpdateWindowRegionTai = false;
   }
     Wh_Log(L"Method called: StartDocked__StartSizingFrame_UpdateWindowRegion (Width: %.2f, Height: %.2f)", param1.Width, param1.Height);
   const int measuredStartMenuWidth = static_cast<int>(param1.Width + 0.5f);
@@ -3532,6 +3538,49 @@ bool SetVirtualLayoutWidth(FrameworkElement const& element, double width) {
   }
   return changed;
 }
+
+// Fork addition: the island's background is BackgroundFill clipped to the
+// island's rounded rectangle (see CreateTaskbarBackgroundCompositionResourcesTai),
+// and BackgroundFill paints only its own layout box, the virtual layout
+// surface. The island's right end can lie past that surface: with a large
+// TaskbarWidth and the buttons at the bar's left edge, the bar reaches up to
+// half a screen right of the buttons' slot (by the layout's arithmetic a
+// full-width background with very few buttons can too, by less). That part
+// of the bar had no fill, so it looked see-through, while the border, a
+// separate visual, was still drawn. A negative right margin lets the fill run
+// `rightBleed` further without changing the width its parents measure, so
+// nothing else moves; the clip still limits it to the island.
+bool SetBackgroundFillLayoutWidthTai(FrameworkElement const& backgroundFill,
+                                     double layoutWidth,
+                                     double rightBleed) {
+  if (!backgroundFill || !std::isfinite(rightBleed) || rightBleed < 0.0) {
+    return false;
+  }
+
+  bool changed = SetVirtualLayoutWidth(backgroundFill, layoutWidth + rightBleed);
+  try {
+    const bool hasLocalMargin =
+        HasLocalValueTai(backgroundFill, FrameworkElement::MarginProperty());
+    if (rightBleed > 0.0) {
+      Thickness margin = backgroundFill.Margin();
+      if (!hasLocalMargin || std::abs(margin.Right + rightBleed) > 0.01) {
+        margin.Right = -rightBleed;
+        backgroundFill.Margin(margin);
+        changed = true;
+      }
+    } else if (hasLocalMargin) {
+      backgroundFill.ClearValue(FrameworkElement::MarginProperty());
+      changed = true;
+    }
+    if (changed) {
+      backgroundFill.InvalidateMeasure();
+      backgroundFill.InvalidateArrange();
+    }
+  } catch (...) {
+  }
+  return changed;
+}
+
 double CalculateDynamicTaskbarVirtualSurfaceWidth(int visualChildCount,
                                                   double capturedContentWidth,
                                                   double rootWidth,
@@ -3605,7 +3654,12 @@ void ApplyVirtualTaskbarLayoutSurface(FrameworkElement const& xamlRootContent,
   SetVirtualLayoutWidth(taskbarFrameRepeater, virtualWidth);
   SetVirtualLayoutWidth(taskbarBackground, virtualWidth);
   SetVirtualLayoutWidth(backgroundFillParent, virtualWidth);
-  SetVirtualLayoutWidth(backgroundFillChild, virtualWidth);
+  // One screen width of bleed covers every island position; see
+  // SetBackgroundFillLayoutWidthTai. None when unloading, so the stock
+  // taskbar gets its margin back.
+  SetBackgroundFillLayoutWidthTai(
+      backgroundFillChild, virtualWidth,
+      g_unloading ? 0.0 : std::max(0.0, xamlRootContent.ActualWidth()));
 }
 
 void SetTaskbarOverflowButtonSuppressed(FrameworkElement const& overflowButton,
@@ -4055,10 +4109,10 @@ void UpdateGlobalSettings() {
   auto getInt = [&](PCWSTR key) { return Wh_GetIntSetting(key); };
   auto clamp = [](int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; };
   // Booleans
-  // TaskItemsAlignment picks where the task buttons sit inside the bar: hugged
-  // to its left edge (`island`, the previous look) or centred in it (`center`,
-  // what Windows 11 shows with "Taskbar alignment: Center"). The mod always
-  // centres on this setting; it does not read Windows' own. See ApplyStyle.
+  // TaskItemsAlignment picks where the task buttons sit: at the bar's left edge
+  // (`island`, the previous look) or on the screen's centre (`center`, as
+  // Windows' own Center alignment does). The mod follows only this setting; it
+  // does not read Windows' own. See ApplyStyle.
   PCWSTR taskItemsAlignment = Wh_GetStringSetting(L"TaskItemsAlignment");
   g_settings.userDefinedCenterTaskItems =
       !g_unloading && taskItemsAlignment &&
@@ -4066,10 +4120,10 @@ void UpdateGlobalSettings() {
   if (taskItemsAlignment) {
     Wh_FreeStringSetting(taskItemsAlignment);
   }
-  // TaskbarWidth pins the bar's width instead of letting the content (buttons,
-  // tray and TrayTaskGap) decide it. 0 keeps the automatic width. See
-  // ApplyStyle.
-  g_settings.userDefinedTaskbarWidth = clamp(getInt(L"TaskbarWidth"), 0, 10000);
+  // TaskbarWidthPercent pins the bar's width, as a share of each screen's
+  // width, instead of letting the content (buttons, tray and TrayTaskGap)
+  // decide it. 0 keeps the automatic width. See ApplyStyle.
+  g_settings.userDefinedTaskbarWidthPercent = clamp(getInt(L"TaskbarWidthPercent"), 0, 100);
   g_settings.userDefinedFlatTaskbarBottomCorners = (getInt(L"FlatTaskbarBottomCorners") != 0);
   g_settings.userDefinedFullWidthTaskbarBackground = (getInt(L"FullWidthTaskbarBackground") != 0) || g_unloading;
   if (g_settings.userDefinedFullWidthTaskbarBackground) g_settings.userDefinedFlatTaskbarBottomCorners = true;
@@ -4219,7 +4273,7 @@ void LogAllSettings() {
   Wh_Log(L"setting %d %s", (int)(g_settings.userDefinedTaskbarBorderThickness * 100.0 / 10.0), L"userDefinedTaskbarBorderThickness (scaled)");
   Wh_Log(L"setting %d %s", g_settings.userDefinedFullWidthTaskbarBackground ? 1 : 0, L"userDefinedFullWidthTaskbarBackground");
   Wh_Log(L"setting %d %s", g_settings.userDefinedCenterTaskItems ? 1 : 0, L"userDefinedCenterTaskItems");
-  Wh_Log(L"setting %d %s", g_settings.userDefinedTaskbarWidth, L"userDefinedTaskbarWidth");
+  Wh_Log(L"setting %d %s", g_settings.userDefinedTaskbarWidthPercent, L"userDefinedTaskbarWidthPercent");
   Wh_Log(L"setting %d %s", g_settings.userDefinedIgnoreShowDesktopButton ? 1 : 0, L"userDefinedIgnoreShowDesktopButton");
   Wh_Log(L"setting %d %s", g_settings.userDefinedStyleTrayArea ? 1 : 0, L"userDefinedStyleTrayArea");
   Wh_Log(L"setting %d %s", g_settings.userDefinedTrayAreaDivider ? 1 : 0, L"userDefinedTrayAreaDivider");
@@ -5354,6 +5408,179 @@ static void StopNotificationCenterHookWaitTai() {
   }
 }
 
+// Fork addition: rebuilds the taskbars' WindhawkBlur after one of Explorer's
+// own XAML popups closes: the Task View button's desktops flyout, the desktop
+// switch indicator and the others shown in an XamlExplorerHostIslandWindow.
+// Seen with the desktops flyout on a second monitor while the main taskbar was
+// auto-hidden: as the flyout closed, DWM gave that monitor's taskbar blur
+// black instead of the desktop behind it, and the blur kept it, so the bar
+// showed the blur's flat colour for black (#202020 with dark settings) until
+// something redrew the screen, like the main taskbar coming back or a
+// screenshot. A new backdrop brush gets a new backdrop (see
+// RebuildWindhawkBlurBackdropsTai). Done a few times over the next second, in
+// case the popup's window goes away a little after it hides. A WinEvent hook
+// on a thread of its own, which pumps the messages the hook is called from and
+// is stopped before the mod unloads. A Win32 thread for the reason given at
+// g_notificationCenterHookWaitThread.
+static HANDLE g_explorerPopupWatcherThreadTai = nullptr;
+static DWORD g_explorerPopupWatcherThreadIdTai = 0;
+// The watcher thread's own state.
+static std::vector<HWND> g_shownExplorerPopupsTai;
+static ULONGLONG g_backdropRebuildFromMsTai = 0;
+static size_t g_backdropRebuildPassTai = 0;
+static UINT_PTR g_backdropRebuildTimerTai = 0;
+// From the moment the popup hid.
+constexpr UINT kBackdropRebuildDelaysMsTai[] = {60, 250, 800};
+constexpr size_t kMaxShownExplorerPopupsTai = 32;
+
+static void ScheduleBackdropRebuildPassTai();
+
+static void CALLBACK BackdropRebuildTimerProcTai(HWND,
+                                                 UINT,
+                                                 UINT_PTR timerId,
+                                                 DWORD) {
+  KillTimer(nullptr, timerId);
+  // A WM_TIMER already queued for a timer that was replaced since.
+  if (timerId != g_backdropRebuildTimerTai) {
+    return;
+  }
+  g_backdropRebuildTimerTai = 0;
+  if (g_unloading) {
+    return;
+  }
+  size_t pass = ++g_backdropRebuildPassTai;
+  HWND hTaskbarWnd = FindCurrentProcessTaskbarWnd();
+  if (hTaskbarWnd && IsWindow(hTaskbarWnd)) {
+    RunFromWindowThread(
+        hTaskbarWnd,
+        [](void* param) {
+          const size_t rebuilt = RebuildWindhawkBlurBackdropsTai();
+          if (rebuilt) {
+            Wh_Log(L"[Backdrop] An Explorer popup closed: rebuilt %zu taskbar "
+                   L"blur(s), pass %zu of %zu",
+                   rebuilt, *static_cast<size_t*>(param),
+                   ARRAYSIZE(kBackdropRebuildDelaysMsTai));
+          }
+        },
+        &pass);
+  }
+  ScheduleBackdropRebuildPassTai();
+}
+
+static void ScheduleBackdropRebuildPassTai() {
+  if (g_backdropRebuildTimerTai) {
+    KillTimer(nullptr, g_backdropRebuildTimerTai);
+    g_backdropRebuildTimerTai = 0;
+  }
+  if (g_unloading ||
+      g_backdropRebuildPassTai >= ARRAYSIZE(kBackdropRebuildDelaysMsTai)) {
+    return;
+  }
+  const ULONGLONG dueMs = g_backdropRebuildFromMsTai +
+                          kBackdropRebuildDelaysMsTai[g_backdropRebuildPassTai];
+  const ULONGLONG nowMs = GetTickCount64();
+  g_backdropRebuildTimerTai = SetTimer(
+      nullptr, 0,
+      dueMs > nowMs ? static_cast<UINT>(dueMs - nowMs) : USER_TIMER_MINIMUM,
+      BackdropRebuildTimerProcTai);
+}
+
+static void CALLBACK ExplorerPopupWinEventProcTai(HWINEVENTHOOK,
+                                                  DWORD event,
+                                                  HWND hwnd,
+                                                  LONG idObject,
+                                                  LONG idChild,
+                                                  DWORD,
+                                                  DWORD) {
+  if (g_unloading || !hwnd || idObject != OBJID_WINDOW ||
+      idChild != CHILDID_SELF) {
+    return;
+  }
+  auto& shown = g_shownExplorerPopupsTai;
+  const auto it = std::find(shown.begin(), shown.end(), hwnd);
+  if (event == EVENT_OBJECT_SHOW) {
+    // The class is read while the window still exists: by the time a hide
+    // or destroy event arrives here, the window can be gone.
+    WCHAR className[64];
+    if (it == shown.end() &&
+        GetClassNameW(hwnd, className, ARRAYSIZE(className)) &&
+        wcscmp(className, L"XamlExplorerHostIslandWindow") == 0) {
+      if (shown.size() >= kMaxShownExplorerPopupsTai) {
+        shown.erase(shown.begin());
+      }
+      shown.push_back(hwnd);
+    }
+    return;
+  }
+  // EVENT_OBJECT_HIDE or EVENT_OBJECT_DESTROY.
+  if (it == shown.end()) {
+    return;
+  }
+  shown.erase(it);
+  g_backdropRebuildFromMsTai = GetTickCount64();
+  g_backdropRebuildPassTai = 0;
+  ScheduleBackdropRebuildPassTai();
+}
+
+static DWORD WINAPI ExplorerPopupWatcherThreadTai(LPVOID) {
+  MSG msg;
+  // Makes the message queue, so StopExplorerPopupWatcherTai can post to it.
+  PeekMessageW(&msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
+  // EVENT_OBJECT_DESTROY, EVENT_OBJECT_SHOW and EVENT_OBJECT_HIDE, for
+  // Explorer's own windows only.
+  HWINEVENTHOOK hook = SetWinEventHook(
+      EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, nullptr,
+      ExplorerPopupWinEventProcTai, GetCurrentProcessId(), 0,
+      WINEVENT_OUTOFCONTEXT);
+  if (!hook) {
+    Wh_Log(L"[Backdrop] Failed to watch Explorer's popups: %lu",
+           GetLastError());
+  }
+  while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    DispatchMessageW(&msg);
+  }
+  if (g_backdropRebuildTimerTai) {
+    KillTimer(nullptr, g_backdropRebuildTimerTai);
+    g_backdropRebuildTimerTai = 0;
+  }
+  if (hook) {
+    UnhookWinEvent(hook);
+  }
+  g_shownExplorerPopupsTai.clear();
+  return 0;
+}
+
+// Wh_ModAfterInit.
+static void StartExplorerPopupWatcherTai() {
+  if (g_explorerPopupWatcherThreadTai) {
+    return;
+  }
+  g_explorerPopupWatcherThreadTai =
+      CreateThread(nullptr, 0, ExplorerPopupWatcherThreadTai, nullptr, 0,
+                   &g_explorerPopupWatcherThreadIdTai);
+  if (!g_explorerPopupWatcherThreadTai) {
+    Wh_Log(L"[Backdrop] Failed to start the popup watcher: %lu",
+           GetLastError());
+  }
+}
+
+// Wh_ModBeforeUninit and Wh_ModUninit. Retries the quit message until the
+// thread has its message queue, or has ended.
+static void StopExplorerPopupWatcherTai() {
+  if (!g_explorerPopupWatcherThreadTai) {
+    return;
+  }
+  while (!PostThreadMessageW(g_explorerPopupWatcherThreadIdTai, WM_QUIT, 0,
+                             0) &&
+         WaitForSingleObject(g_explorerPopupWatcherThreadTai, 10) ==
+             WAIT_TIMEOUT) {
+  }
+  WaitForSingleObject(g_explorerPopupWatcherThreadTai, INFINITE);
+  CloseHandle(g_explorerPopupWatcherThreadTai);
+  g_explorerPopupWatcherThreadTai = nullptr;
+  g_explorerPopupWatcherThreadIdTai = 0;
+}
+
 // Fork addition: open the taskbar's right-click menus at the island instead of
 // at the edges of the screen -- the clock's and the system tray icons'
 // (network, volume, battery, language and the rest) at its right end, the
@@ -6153,56 +6380,87 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
     Wh_Log(L"Error: trayFrameWidth <= 1");
     return false;
   }
-  // TaskItemsAlignment and TaskbarWidth together. The bar keeps the floating
-  // island look - centred, rounded, TaskbarOffsetY.
+  // TaskItemsAlignment and TaskbarWidthPercent together. The bar keeps the
+  // floating island look (rounded, TaskbarOffsetY) and the tray always ends it.
   //
-  // TaskItemsAlignment: in `center` mode the buttons sit in the middle of the
-  // bar and the tray at its right end, so the room the tray takes on the right
-  // is mirrored on the left - the same asymmetry Windows 11 has with its
-  // taskbar alignment set to Center. Raising TrayTaskGap then widens the bar and
-  // slides the tray away from the buttons without moving them off centre.
+  // TaskbarWidthPercent pins the bar's width, background padding included, to
+  // that share of this taskbar's width, which is its screen's width, instead
+  // of letting the buttons, the tray and TrayTaskGap decide it. rootWidth is
+  // in effective pixels, so the screen's resolution and scale are already in
+  // it: 75 gives three quarters of every screen, however large and however
+  // scaled. 0 keeps the automatic width. The
+  // content (buttons plus tray) is the lower bound, even when it is wider than
+  // the screen: the island scale then shrinks the bar to fit, as it does
+  // without a width. The upper bound leaves the background padding out, so a
+  // large width never makes the bar wider than the screen, plus one physical
+  // pixel: at fractional scales (125, 175, 225%) a bar exactly that wide can
+  // snap a pixel past one screen edge, and the island would then shrink by a
+  // fraction of a percent and soften the icons. A value that had to be
+  // clamped is logged (once per applied width) so a "nothing happened" is
+  // never silent.
   //
-  // TaskbarWidth pins the bar's content width instead of letting the buttons,
-  // the tray and TrayTaskGap decide it. 0 keeps the automatic width. The
-  // content is the lower bound (the buttons must not run into the tray), even
-  // when it is wider than the screen: the island scale then shrinks the bar to
-  // fit, as it does without a width. In `center` mode the content includes the
-  // mirrored tray room, so centred buttons never reach the tray. The upper
-  // bound leaves the background padding out, so a large width never makes the
-  // bar wider than the screen. A value that had to be clamped is logged (once
-  // per applied width) so a "nothing happened" is never silent.
+  // TaskItemsAlignment: `island` centres the bar and packs the buttons at its
+  // left edge. `center` keeps the buttons on the screen's centre, as Windows'
+  // own Center alignment does, and splits the bar's spare width evenly on both
+  // sides of them. That makes the bar the centred one moved right by half the
+  // tray's width, so the automatic width needs no empty room in the bar. Near
+  // the right screen edge the bar stops moving right and grows to the left
+  // only, so the buttons stay centred and the gap left of them is the larger
+  // one; a full-width bar looks like Windows' own taskbar.
   const bool centerTaskItems = g_settings.userDefinedCenterTaskItems;
   const float taskbarBackgroundPadding =
       static_cast<float>(g_settings.userDefinedTaskbarBackgroundHorizontalPadding);
   const float minimumContentWidth =
-      static_cast<float>(childrenWidthTaskbar) +
-      (centerTaskItems ? 2.0f : 1.0f) * static_cast<float>(trayFrameWidth);
+      static_cast<float>(childrenWidthTaskbar) + static_cast<float>(trayFrameWidth);
   const float maximumContentWidth =
-      std::max(0.0f, static_cast<float>(rootWidth) - (taskbarBackgroundPadding * 2.0f));
+      std::max(0.0f, static_cast<float>(rootWidth) - (taskbarBackgroundPadding * 2.0f) -
+                         1.0f / rasterizationScale);
+  const int taskbarWidthPercent = g_settings.userDefinedTaskbarWidthPercent;
   const float fixedTaskbarWidth =
-      g_settings.userDefinedTaskbarWidth > 0
-          ? static_cast<float>(g_settings.userDefinedTaskbarWidth)
+      taskbarWidthPercent > 0
+          ? std::max(0.0f, static_cast<float>(rootWidth) *
+                                   static_cast<float>(taskbarWidthPercent) / 100.0f -
+                               (taskbarBackgroundPadding * 2.0f))
           : 0.0f;
   float targetContentWidth = minimumContentWidth;
   if (fixedTaskbarWidth > 0.0f) {
     targetContentWidth = std::max(minimumContentWidth,
                                   std::min(fixedTaskbarWidth, maximumContentWidth));
-    if (state.lastLoggedTaskbarWidthAsked != g_settings.userDefinedTaskbarWidth ||
+    if (state.lastLoggedTaskbarWidthAsked != taskbarWidthPercent ||
         state.lastLoggedTaskbarWidthApplied != targetContentWidth) {
-      Wh_Log(L"[TaskbarWidth] %d -> %.2f (content needs %.2f, screen allows %.2f)",
-             g_settings.userDefinedTaskbarWidth, targetContentWidth,
+      Wh_Log(L"[TaskbarWidth] %d%% of %.2f -> %.2f (content needs %.2f, screen allows %.2f)",
+             taskbarWidthPercent, static_cast<float>(rootWidth), targetContentWidth,
              minimumContentWidth, maximumContentWidth);
-      state.lastLoggedTaskbarWidthAsked = g_settings.userDefinedTaskbarWidth;
+      state.lastLoggedTaskbarWidthAsked = taskbarWidthPercent;
       state.lastLoggedTaskbarWidthApplied = targetContentWidth;
     }
   }
-  const float targetContentLeft = snapPx(static_cast<float>((rootWidth - targetContentWidth) / 2.0f));
-  // Centre the buttons in the bar; with the automatic width this is the same as
-  // leaving the tray's width free on the left.
-  const float taskButtonsLeft = centerTaskItems
-      ? snapPx(targetContentLeft +
-               ((targetContentWidth - static_cast<float>(childrenWidthTaskbar)) / 2.0f))
-      : targetContentLeft;
+  const float centeredContentLeft =
+      static_cast<float>((rootWidth - targetContentWidth) / 2.0f);
+  // `center`: move the bar right by half the tray's width, but keep its right
+  // end one physical pixel inside the background padding, so pixel snapping
+  // never puts it past the screen edge (which would shrink the island). No
+  // move when the content is wider than the screen.
+  const float centerShift = centerTaskItems
+      ? std::clamp(static_cast<float>(trayFrameWidth) / 2.0f, 0.0f,
+                   std::max(0.0f, centeredContentLeft - taskbarBackgroundPadding -
+                                      1.0f / rasterizationScale))
+      : 0.0f;
+  const float targetContentLeft = snapPx(centeredContentLeft + centerShift);
+  // `center`: the buttons on the screen's centre, kept between the bar's left
+  // edge and the tray. With the bar moved by half the tray this leaves equal
+  // gaps on both sides of them.
+  float taskButtonsLeft = targetContentLeft;
+  if (centerTaskItems) {
+    const float lastTaskButtonsLeft = std::max(
+        targetContentLeft,
+        targetContentLeft + targetContentWidth -
+            static_cast<float>(trayFrameWidth) -
+            static_cast<float>(childrenWidthTaskbar));
+    taskButtonsLeft = snapPx(std::clamp(
+        static_cast<float>((rootWidth - static_cast<double>(childrenWidthTaskbar)) / 2.0),
+        targetContentLeft, lastTaskButtonsLeft));
+  }
   // The tray sits at the bar's right end. Without a width and outside `center`
   // mode that is right after the buttons, computed as before.
   const float targetTrayLogicalLeft = (centerTaskItems || fixedTaskbarWidth > 0.0f)
@@ -6296,8 +6554,10 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
   // machine: just broaden the original stable Start-button anchor path for this
   // specific tray-collision condition.
   const double trayFrameLeft = rootWidth - static_cast<double>(trayFrameWidth);
+  // The buttons' right end, which in `center` mode is not the bar's left edge
+  // plus the buttons.
   const double predictedTaskbarRightOnScreen =
-      targetContentLeft + static_cast<double>(childrenWidthTaskbar);
+      taskButtonsLeft + static_cast<double>(childrenWidthTaskbar);
   const double predictedGapToTray =
       trayFrameLeft - predictedTaskbarRightOnScreen;
   const double minimumTaskbarToTrayGap =
@@ -6498,9 +6758,9 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
         state);
   }
   // The Start and Search menus follow the task buttons, not the background's
-  // left edge: in `center` mode the buttons start a tray width right of it, and
-  // in `island` mode `taskButtonsLeft` is `targetContentLeft`, so this keeps the
-  // value it had.
+  // left edge: in `center` mode a TaskbarWidth puts the buttons right of it,
+  // and in `island` mode `taskButtonsLeft` is `targetContentLeft`, so this
+  // keeps the value it had.
   const float unscaledStartButtonScreenX = useStableStartButtonAnchor
       ? snapPx(state.stableStartButtonAnchorLeft + targetTaskRootOffsetX)
       : snapPx(taskButtonsLeft - taskbarBackgroundPadding);
@@ -7029,6 +7289,18 @@ bool IsExplorer() {
   }
   return false;
 }
+// Fork addition: see RecordStartMenuFrameFromRegionTai.
+bool IsStartMenuProcessTai() {
+  wchar_t processPath[MAX_PATH];
+  if (GetModuleFileName(NULL, processPath, MAX_PATH)) {
+    const wchar_t* processName = wcsrchr(processPath, L'\\');
+    if (processName &&
+        _wcsicmp(processName + 1, L"StartMenuExperienceHost.exe") == 0) {
+      return true;
+    }
+  }
+  return false;
+}
 using SetWindowPos_t = BOOL(WINAPI*)(HWND hWnd, HWND hWndInsertAfter, int X, int Y, int cx, int cy, UINT uFlags);
 SetWindowPos_t SetWindowPos_Original = nullptr;
 std::wstring GetProcessExeName(DWORD processId) {
@@ -7128,10 +7400,57 @@ BOOL WINAPI SetWindowPos_Hook(HWND hWnd, HWND hWndInsertAfter, int X, int Y, int
   }
   return callOriginal();
 }
+// Fork addition: see StartMenuFrameRecordTai. Runs in the Start menu's
+// process with the region Start is about to give its window. The system owns
+// a region once it is set, so it is read first.
+void RecordStartMenuFrameFromRegionTai(HWND window, HRGN region) {
+  if (!window || !region || g_inStartDockedUpdateWindowRegionTai) {
+    return;
+  }
+  DWORD processId = 0;
+  WCHAR className[64];
+  if (!GetWindowThreadProcessId(window, &processId) ||
+      processId != GetCurrentProcessId() ||
+      !GetClassNameW(window, className, ARRAYSIZE(className)) ||
+      _wcsicmp(className, L"Windows.UI.Core.CoreWindow") != 0) {
+    return;
+  }
+  RECT box{};
+  RECT windowRect{};
+  const int regionType = GetRgnBox(region, &box);
+  if ((regionType != SIMPLEREGION && regionType != COMPLEXREGION) ||
+      !GetWindowRect(window, &windowRect)) {
+    return;
+  }
+  const int windowWidth = windowRect.right - windowRect.left;
+  const int windowHeight = windowRect.bottom - windowRect.top;
+  // Only a panel narrower than its window, as the redesigned Start menu's is.
+  if (windowWidth <= 0 || windowHeight <= 0 || box.left < 0 ||
+      box.right <= box.left || box.right > windowWidth ||
+      box.right - box.left >= windowWidth) {
+    return;
+  }
+  HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+  UINT dpiX = 0;
+  UINT dpiY = 0;
+  if (!monitor ||
+      FAILED(GetDpiForMonitor(monitor, MDT_DEFAULT, &dpiX, &dpiY)) ||
+      dpiX == 0) {
+    return;
+  }
+  StoreStartMenuFrameTai(GetMonitorName(monitor), windowWidth, windowHeight,
+                         dpiX, box.left, box.right);
+}
 // Fork addition: see TaskbarRevealZoneTai.
 using SetWindowRgn_t = decltype(&SetWindowRgn);
 SetWindowRgn_t SetWindowRgn_Original = nullptr;
 int WINAPI SetWindowRgn_Hook(HWND hWnd, HRGN hRgn, BOOL bRedraw) {
+  // Fork addition: in the Start menu's process this hook only records where
+  // Start draws its panel. See StartMenuFrameRecordTai.
+  if (g_PartialMode) {
+    RecordStartMenuFrameFromRegionTai(hWnd, hRgn);
+    return SetWindowRgn_Original(hWnd, hRgn, bRedraw);
+  }
   const bool ownCall = IsOwnTaskbarRegionCallTai(hWnd, hRgn);
   if (!ownCall && !g_unloading) {
     hRgn = FitWindowsTaskbarRegionTai(hWnd, hRgn);
@@ -7234,11 +7553,27 @@ BOOL Wh_ModInit() {
   if (!IsExplorer()) {
     g_PartialMode = true;
     Wh_Log(L"Not explorer.exe; setting g_PartialMode to true");
+    // Fork addition: see RecordStartMenuFrameFromRegionTai.
+    if (moduleUser32 && IsStartMenuProcessTai()) {
+      auto pSetWindowRgn =
+          (SetWindowRgn_t)GetProcAddress(moduleUser32, "SetWindowRgn");
+      if (!pSetWindowRgn ||
+          !WindhawkUtils::SetFunctionHook(pSetWindowRgn, SetWindowRgn_Hook,
+                                          &SetWindowRgn_Original)) {
+        Wh_Log(L"Failed to hook SetWindowRgn");
+      }
+    }
     // StartDocked.dll
     HMODULE moduleStartDocked = GetModuleHandle(L"StartDocked.dll");
     if (moduleStartDocked) {
       WindhawkUtils::SYMBOL_HOOK StartDockedDll_hook[] = {{{LR"(private: void __cdecl StartDocked::StartSizingFrame::UpdateWindowRegion(class Windows::Foundation::Size))"}, &StartDocked__StartSizingFrame_UpdateWindowRegion_WithArgs_Original, StartDocked__StartSizingFrame_UpdateWindowRegion_WithArgs_Hook}};
-      return HookSymbolsTai(moduleStartDocked, StartDockedDll_hook, ARRAYSIZE(StartDockedDll_hook));
+      // Fork addition: not fatal, so the SetWindowRgn hook above stays. The
+      // redesigned Start menu doesn't use this code (see
+      // StartMenuFrameRecordTai).
+      if (!HookSymbolsTai(moduleStartDocked, StartDockedDll_hook,
+                          ARRAYSIZE(StartDockedDll_hook))) {
+        Wh_Log(L"Failed to hook StartDocked.dll");
+      }
     }
     return true;
   }
@@ -7283,6 +7618,8 @@ void Wh_ModAfterInit() {
   ScheduleInitialExplorerStyleApply();
   // Fork addition: see CActionCenterExperienceManager_GetViewPosition_Hook.
   StartNotificationCenterHookWaitTai();
+  // Fork addition: see g_explorerPopupWatcherThreadTai.
+  StartExplorerPopupWatcherTai();
 }
 void Wh_ModBeforeUninit() {
   if (g_PartialMode) {
@@ -7290,6 +7627,8 @@ void Wh_ModBeforeUninit() {
   }
   // Fork addition: see CActionCenterExperienceManager_GetViewPosition_Hook.
   StopNotificationCenterHookWaitTai();
+  // Fork addition: see g_explorerPopupWatcherThreadTai.
+  StopExplorerPopupWatcherTai();
   // Fork addition: see RunModuleHooksTai.
   JoinModuleHookWorkersTai();
   g_unloading = true;
@@ -7297,6 +7636,8 @@ void Wh_ModBeforeUninit() {
   UninitMinimizeAnimationCorrectionTai();
   Wh_ModBeforeUninitTBIconSize();
   Wh_ModBeforeUninitStartButtonPosition();
+  // Fork addition: see StartMenuFrameRecordTai.
+  RestoreStartMenuPlacementTai();
   RefreshSettings();
   HWND hTaskbarWnd = FindCurrentProcessTaskbarWnd();
   if (hTaskbarWnd && IsWindow(hTaskbarWnd)) {
@@ -7322,6 +7663,8 @@ void Wh_ModUninit() {
   // Fork addition: see RunModuleHooksTai. A module can still load between
   // Wh_ModBeforeUninit and the removal of the LoadLibraryExW hook.
   JoinModuleHookWorkersTai();
+  // Fork addition: belt-and-braces, it is stopped in Wh_ModBeforeUninit.
+  StopExplorerPopupWatcherTai();
   // Fork addition: belt-and-braces. Do not rely on a final g_unloading
   // ApplyStyle pass reaching the region update -- it has several earlier
   // return paths.

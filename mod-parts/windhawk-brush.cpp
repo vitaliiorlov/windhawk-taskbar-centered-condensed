@@ -244,6 +244,10 @@ struct ColorMatrixEffect : winrt::implements<ColorMatrixEffect, wge::IGraphicsEf
 };
 
 
+class XamlBlurBrush;
+// Fork addition: see RebuildWindhawkBlurBackdropsTai.
+void RegisterWindhawkBlurBrushTai(winrt::weak_ref<XamlBlurBrush> brush);
+
 class XamlBlurBrush : public Media::XamlCompositionBrushBaseT<XamlBlurBrush> {
  public:
   XamlBlurBrush(UIElement element,
@@ -266,6 +270,7 @@ class XamlBlurBrush : public Media::XamlCompositionBrushBaseT<XamlBlurBrush> {
         m_inversionAmount(inversionAmount),
         m_fallbackColor(fallbackColor),
         m_fallbackThemeResourceKey(std::move(fallbackThemeResourceKey)) {
+    RegisterWindhawkBlurBrushTai(get_weak());
     auto fe = element.try_as<FrameworkElement>();
     auto createProxy = [&](winrt::hstring const& themeResourceKey) -> Media::SolidColorBrush {
       if (!fe || themeResourceKey.empty()) return nullptr;
@@ -416,6 +421,14 @@ class XamlBlurBrush : public Media::XamlCompositionBrushBaseT<XamlBlurBrush> {
       brush.Close();
       CompositionBrush(nullptr);
     }
+  }
+
+  // Fork addition: see RebuildWindhawkBlurBackdropsTai. False when the brush
+  // isn't drawn anywhere now, so there's nothing to rebuild.
+  bool RebuildBackdropTai() {
+    if (!CompositionBrush()) return false;
+    RefreshBrush();
+    return true;
   }
 
  private:
@@ -576,6 +589,52 @@ class XamlBlurBrush : public Media::XamlCompositionBrushBaseT<XamlBlurBrush> {
   HANDLE m_regNotifyEvent{nullptr};
   HANDLE m_regWaitHandle{nullptr};
 };
+
+// Fork addition: every WindhawkBlur brush made, so that
+// RebuildWindhawkBlurBackdropsTai can find the live ones. Weak references:
+// the taskbars' fills own the brushes.
+static std::mutex g_windhawkBlurBrushesMutexTai;
+static std::vector<winrt::weak_ref<XamlBlurBrush>> g_windhawkBlurBrushesTai;
+
+void RegisterWindhawkBlurBrushTai(winrt::weak_ref<XamlBlurBrush> brush) {
+  std::lock_guard<std::mutex> lock(g_windhawkBlurBrushesMutexTai);
+  auto& brushes = g_windhawkBlurBrushesTai;
+  brushes.erase(std::remove_if(brushes.begin(), brushes.end(),
+                               [](auto const& weak) { return !weak.get(); }),
+                brushes.end());
+  brushes.push_back(std::move(brush));
+}
+
+// Fork addition: gives every live WindhawkBlur brush a new backdrop brush, on
+// the taskbar thread (where the brushes are made and drawn). A taskbar's blur
+// can get black from DWM instead of the desktop behind it and keep showing
+// that (see FlyoutHideWatcherThreadTai); a new backdrop brush starts over.
+// Returns how many brushes were rebuilt.
+size_t RebuildWindhawkBlurBackdropsTai() {
+  if (g_unloading) return 0;
+  std::vector<winrt::com_ptr<XamlBlurBrush>> liveBrushes;
+  {
+    std::lock_guard<std::mutex> lock(g_windhawkBlurBrushesMutexTai);
+    auto& brushes = g_windhawkBlurBrushesTai;
+    for (auto it = brushes.begin(); it != brushes.end();) {
+      if (auto strong = it->get()) {
+        liveBrushes.push_back(std::move(strong));
+        ++it;
+      } else {
+        it = brushes.erase(it);
+      }
+    }
+  }
+  size_t rebuilt = 0;
+  for (auto const& brush : liveBrushes) {
+    try {
+      if (brush->RebuildBackdropTai()) rebuilt++;
+    } catch (...) {
+      Wh_Log(L"[Backdrop] rebuilding a blur brush failed: %08X", winrt::to_hresult());
+    }
+  }
+  return rebuilt;
+}
 
 std::wstring TrimWide(std::wstring value) {
   const auto start = value.find_first_not_of(L" \t\r\n");

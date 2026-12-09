@@ -24,7 +24,67 @@ if (target == DwmTarget::StartMenu) {
       (g_lastRecordedStartMenuWidth > 0)
           ? static_cast<int>((g_lastRecordedStartMenuWidth * dpiScale) + 0.5f)
           : cx;
-  if (g_settings_startbuttonposition.startMenuOnTheLeft && !g_unloading) {
+  // Fork addition: the redesigned Start menu, whose window spans the monitor
+  // with the panel inside it. See StartMenuFrameRecordTai. Such a window with
+  // no panel stored for its width and DPI is placed by a guess.
+  const int startMenuWindowWidthPx = targetRect.right - targetRect.left;
+  const bool startMenuSpansMonitor =
+      startMenuWindowWidthPx >=
+      monitorInfo.rcMonitor.right - monitorInfo.rcMonitor.left;
+  int startMenuFrameLeftPx = 0;
+  int startMenuFrameWidthPx = 0;
+  bool hasStartMenuFrame = false;
+  bool startMenuFrameGuessed = false;
+  if (windowDpiX == monitorDpiX) {
+    hasStartMenuFrame =
+        GetStartMenuFrameTai(startMenuWindowWidthPx, windowDpiX,
+                             &startMenuFrameLeftPx, &startMenuFrameWidthPx);
+    if (!hasStartMenuFrame && startMenuSpansMonitor &&
+        g_settings_startbuttonposition.startMenuOnTheLeft && !g_unloading) {
+      startMenuFrameGuessed =
+          GuessStartMenuFrameTai(startMenuWindowWidthPx, windowDpiX,
+                                 &startMenuFrameLeftPx, &startMenuFrameWidthPx);
+      hasStartMenuFrame = startMenuFrameGuessed;
+    }
+  }
+  if (g_settings_startbuttonposition.startMenuOnTheLeft && !g_unloading &&
+      hasStartMenuFrame) {
+    // The panel goes where the Search branch below puts the Search panel. The
+    // window keeps its size, and more than half of it stays on its monitor,
+    // so Windows keeps it laid out for that monitor.
+    g_startMenuWnd = hwnd;
+    int frameLocalX = static_cast<int>(
+        absStartX - (alignFlyoutInner ? flyoutInnerPaddingPx
+                                      : (startMenuFrameWidthPx / 2.0f)));
+    frameLocalX = std::max(
+        0, std::min(frameLocalX,
+                    static_cast<int>(absRootWidth) - startMenuFrameWidthPx));
+    const int halfWindowWidth = cx / 2;
+    const int monitorRight = monitorInfo.rcMonitor.right;
+    x = std::clamp(monitorLeft + frameLocalX - startMenuFrameLeftPx,
+                   monitorLeft - halfWindowWidth + 1,
+                   monitorRight - halfWindowWidth - 1);
+    if (hasTaskbarAlignedY) {
+      y = taskbarAlignedY;
+    }
+    RememberStartMenuPlacementTai(hwnd, RECT{x, y, x + cx, y + cy}, monitor);
+    Wh_Log(L"[StartMenu] panel %d px wide at %d in its window%s, window to "
+           L"x=%d",
+           startMenuFrameWidthPx, startMenuFrameLeftPx,
+           startMenuFrameGuessed ? L" (guessed)" : L"", x);
+  } else if (g_settings_startbuttonposition.startMenuOnTheLeft &&
+             !g_unloading) {
+    // Fork addition: a window as wide as its monitor is the redesigned Start
+    // menu with no panel stored for it and none to guess from, which opens
+    // where Windows puts it. Logged, so such an open can be told from other
+    // causes.
+    if (startMenuSpansMonitor) {
+      Wh_Log(L"[StartMenu] no panel stored or guessed for a %dx%d window at "
+             L"DPI %u (monitor DPI %u) on %s",
+             startMenuWindowWidthPx,
+             static_cast<int>(targetRect.bottom - targetRect.top), windowDpiX,
+             monitorDpiX, monitorName.c_str());
+    }
     g_startMenuWnd = hwnd;
     g_startMenuOriginalWidth = cx;
     cx = startMenuWidthPx;

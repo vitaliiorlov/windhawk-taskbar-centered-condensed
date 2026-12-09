@@ -252,6 +252,194 @@ static HMONITOR GetFlyoutLayoutMonitorTai(HWND flyoutWindow) {
   return monitor;
 }
 
+// Fork addition: where the redesigned Start menu draws its panel.
+//
+// The Start menu Windows rolled out in 2025 (StartMenu.dll) has a window as
+// wide as its monitor and draws its panel inside it: in the middle with
+// Windows' own taskbar alignment set to Center, at the left with Left. About
+// 0.2 s after the window is shown, Start gives it a window region that cuts it
+// down to the panel. The DWM hook placed the window as if it were the panel,
+// and a window as wide as the monitor could only move a few pixels, so Start
+// kept opening where Windows puts it, in the middle of the screen. Resizing
+// the window to the panel would make Start lay itself out again for the new
+// size. Instead the Start menu's process records where its region puts the
+// panel (see RecordStartMenuFrameFromRegionTai), and the DWM hook slides the
+// whole window so the panel lands where the Search panel opens. The window
+// keeps its size, so Start's layout is untouched.
+//
+// The region comes after the window is shown, so a record is from an earlier
+// open. Records are kept per window width and DPI, not per monitor: the
+// panel's place across the window follows only those, and Windows renames
+// monitors (DISPLAY1 and DISPLAY2 trade names when a screen is turned off and
+// on again), which gave each screen the other's record and an open in the
+// middle. A window with no record yet is placed by a guess from the last panel
+// stored (see GuessStartMenuFrameTai). So only the very first open, with
+// nothing stored, shows the panel where Windows put it, and the first after
+// the panel changes size is placed for its old size.
+struct StartMenuFrameRecordTai {
+  int32_t version;
+  int32_t windowWidth;
+  int32_t windowHeight;
+  int32_t dpi;
+  // Physical pixels from the window's left edge.
+  int32_t frameLeft;
+  int32_t frameRight;
+};
+constexpr int32_t kStartMenuFrameRecordVersionTai = 1;
+// The last panel stored, for a window of any width and DPI.
+constexpr wchar_t kLastStartMenuFrameValueNameTai[] = L"startMenuFrame_last";
+
+static std::wstring GetStartMenuFrameValueNameTai(int windowWidth, UINT dpi) {
+  return L"startMenuFrame_" + std::to_wstring(windowWidth) + L"px_" +
+         std::to_wstring(dpi) + L"dpi";
+}
+
+// In the Start menu's process: stores where the panel is in a window of this
+// width and DPI, unless that is already stored, and keeps it as the last panel
+// stored. The monitor is only logged.
+void StoreStartMenuFrameTai(const std::wstring& monitorName,
+                            int windowWidth,
+                            int windowHeight,
+                            UINT dpi,
+                            int frameLeft,
+                            int frameRight) {
+  const StartMenuFrameRecordTai record{
+      kStartMenuFrameRecordVersionTai, windowWidth, windowHeight,
+      static_cast<int32_t>(dpi),       frameLeft,   frameRight};
+  const std::wstring valueName =
+      GetStartMenuFrameValueNameTai(windowWidth, dpi);
+  StartMenuFrameRecordTai stored{};
+  bool storedNow = false;
+  if (Wh_GetBinaryValue(valueName.c_str(), &stored, sizeof(stored)) !=
+          sizeof(stored) ||
+      stored.version != record.version ||
+      stored.windowWidth != record.windowWidth || stored.dpi != record.dpi ||
+      stored.frameLeft != record.frameLeft ||
+      stored.frameRight != record.frameRight) {
+    if (Wh_SetBinaryValue(valueName.c_str(), &record, sizeof(record))) {
+      storedNow = true;
+      Wh_Log(L"[StartMenu] %s: panel at %d-%d in a %dx%d window, DPI %u",
+             monitorName.c_str(), frameLeft, frameRight, windowWidth,
+             windowHeight, dpi);
+    }
+  }
+  // Also written when it's missing, so a panel stored before it was kept
+  // becomes the last one.
+  StartMenuFrameRecordTai last{};
+  if (storedNow ||
+      Wh_GetBinaryValue(kLastStartMenuFrameValueNameTai, &last,
+                        sizeof(last)) != sizeof(last) ||
+      last.version != kStartMenuFrameRecordVersionTai) {
+    Wh_SetBinaryValue(kLastStartMenuFrameValueNameTai, &record,
+                      sizeof(record));
+  }
+}
+
+// In Explorer: the stored panel for a window of this width and DPI, if there
+// is one. The window's height is left out: the panel's place across the
+// window follows its width, and the height can differ from one open to the
+// next.
+bool GetStartMenuFrameTai(int windowWidth,
+                          UINT dpi,
+                          int* frameLeft,
+                          int* frameWidth) {
+  StartMenuFrameRecordTai record{};
+  if (Wh_GetBinaryValue(GetStartMenuFrameValueNameTai(windowWidth, dpi).c_str(),
+                        &record, sizeof(record)) != sizeof(record) ||
+      record.version != kStartMenuFrameRecordVersionTai ||
+      record.windowWidth != windowWidth ||
+      record.dpi != static_cast<int32_t>(dpi) || record.frameLeft < 0 ||
+      record.frameRight <= record.frameLeft ||
+      record.frameRight > windowWidth) {
+    return false;
+  }
+  *frameLeft = record.frameLeft;
+  *frameWidth = record.frameRight - record.frameLeft;
+  return true;
+}
+
+// In Explorer, for a window as wide as its monitor with no record: where the
+// panel is likely to be, from the last panel stored. The panel keeps its size
+// in effective pixels (it was the same on screens 1707 and 2560 effective
+// pixels wide) and its place: in the middle of the window, or as far from the
+// nearer edge, as with Windows' taskbar alignment set to Left. Where Start
+// draws it at another size, that one open is a little off.
+bool GuessStartMenuFrameTai(int windowWidth,
+                            UINT dpi,
+                            int* frameLeft,
+                            int* frameWidth) {
+  StartMenuFrameRecordTai last{};
+  if (windowWidth <= 0 || dpi == 0 ||
+      Wh_GetBinaryValue(kLastStartMenuFrameValueNameTai, &last,
+                        sizeof(last)) != sizeof(last) ||
+      last.version != kStartMenuFrameRecordVersionTai || last.dpi <= 0 ||
+      last.frameLeft < 0 || last.frameRight <= last.frameLeft ||
+      last.frameRight > last.windowWidth) {
+    return false;
+  }
+  const int width = MulDiv(last.frameRight - last.frameLeft,
+                           static_cast<int>(dpi), last.dpi);
+  const int leftGap = last.frameLeft;
+  const int rightGap = last.windowWidth - last.frameRight;
+  int left = 0;
+  if (leftGap - rightGap >= -3 && leftGap - rightGap <= 3) {
+    left = (windowWidth - width) / 2;
+  } else if (leftGap < rightGap) {
+    left = MulDiv(leftGap, static_cast<int>(dpi), last.dpi);
+  } else {
+    left = windowWidth - width -
+           MulDiv(rightGap, static_cast<int>(dpi), last.dpi);
+  }
+  if (width <= 0 || left < 0 || left + width > windowWidth) {
+    return false;
+  }
+  Wh_Log(L"[StartMenu] guessed the panel at %d-%d in a %d px window at DPI %u, "
+         L"from %d-%d in a %d px window at DPI %d",
+         left, left + width, windowWidth, dpi, last.frameLeft, last.frameRight,
+         last.windowWidth, last.dpi);
+  *frameLeft = left;
+  *frameWidth = width;
+  return true;
+}
+
+// Fork addition: the Start menu window as the DWM hook last slid it (see
+// StartMenuFrameRecordTai). The slide can leave up to half of the window on
+// the next monitor or past the screen's edge, and GetFlyoutLayoutMonitorTai
+// then finds no monitor: it wants all but a sliver of the window on one.
+// Windows moves the window again only when it opens Start on another monitor
+// or the monitor's layout changes, so while the window is still where the
+// hook put it, it is still laid out for the monitor it was placed on.
+struct StartMenuPlacementTai {
+  HWND window;
+  RECT rect;
+  HMONITOR monitor;
+};
+static std::mutex g_startMenuPlacementMutexTai;
+static StartMenuPlacementTai g_startMenuPlacementTai{};
+
+void RememberStartMenuPlacementTai(HWND window,
+                                   const RECT& rect,
+                                   HMONITOR monitor) {
+  std::lock_guard<std::mutex> lock(g_startMenuPlacementMutexTai);
+  g_startMenuPlacementTai = {window, rect, monitor};
+}
+
+static HMONITOR GetPlacedStartMenuMonitorTai(HWND window) {
+  StartMenuPlacementTai placement;
+  {
+    std::lock_guard<std::mutex> lock(g_startMenuPlacementMutexTai);
+    placement = g_startMenuPlacementTai;
+  }
+  RECT rect{};
+  MONITORINFO monitorInfo{.cbSize = sizeof(MONITORINFO)};
+  if (!window || window != placement.window ||
+      !GetWindowRect(window, &rect) || !EqualRect(&rect, &placement.rect) ||
+      !GetMonitorInfoW(placement.monitor, &monitorInfo)) {
+    return nullptr;
+  }
+  return placement.monitor;
+}
+
 // Fork addition: which flyout ResolveFlyoutMonitorTai is placing.
 enum class FlyoutKindTai { StartMenu, Search, NotificationCenter };
 
@@ -272,7 +460,13 @@ HMONITOR ResolveFlyoutMonitorTai(HWND flyoutWindow, FlyoutKindTai kind) {
   // with the Start menu, as its search pane, goes with it.
   constexpr ULONGLONG kStartMenuSearchPaneTtlMs = 500;
   if (kind != FlyoutKindTai::Search) {
-    if (HMONITOR monitor = GetFlyoutLayoutMonitorTai(flyoutWindow)) {
+    HMONITOR monitor = kind == FlyoutKindTai::StartMenu
+                           ? GetPlacedStartMenuMonitorTai(flyoutWindow)
+                           : nullptr;
+    if (!monitor) {
+      monitor = GetFlyoutLayoutMonitorTai(flyoutWindow);
+    }
+    if (monitor) {
       if (kind == FlyoutKindTai::StartMenu) {
         g_lastStartMenuMonitorTai.store(reinterpret_cast<uintptr_t>(monitor),
                                         std::memory_order_release);
@@ -353,6 +547,30 @@ void MoveFlyoutWindowTai(HWND window, int x, int y, int cx, int cy) {
   SetWindowPos(window, nullptr, x, y, cx, cy, flags);
   SendMessageTimeoutW(window, WM_NULL, 0, 0, SMTO_NORMAL | SMTO_ABORTIFHUNG,
                       kCatchUpTimeoutMs, nullptr);
+}
+
+// Fork addition: as the mod unloads, puts a Start menu window the DWM hook
+// slid (see StartMenuFrameRecordTai) back at its monitor's left edge, where
+// Windows has it. Windows doesn't move the window while Start keeps opening
+// on the same monitor, so Start would otherwise keep opening where the mod
+// put it.
+void RestoreStartMenuPlacementTai() {
+  StartMenuPlacementTai placement;
+  {
+    std::lock_guard<std::mutex> lock(g_startMenuPlacementMutexTai);
+    placement = g_startMenuPlacementTai;
+    g_startMenuPlacementTai = {};
+  }
+  RECT rect{};
+  MONITORINFO monitorInfo{.cbSize = sizeof(MONITORINFO)};
+  if (!placement.window || !GetWindowRect(placement.window, &rect) ||
+      !EqualRect(&rect, &placement.rect) ||
+      !GetMonitorInfoW(placement.monitor, &monitorInfo) ||
+      rect.left == monitorInfo.rcMonitor.left) {
+    return;
+  }
+  MoveFlyoutWindowTai(placement.window, monitorInfo.rcMonitor.left, rect.top,
+                      rect.right - rect.left, rect.bottom - rect.top);
 }
 
 // Fork addition: xamlRootIdentity is the COM identity of the taskbar XAML being

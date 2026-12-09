@@ -32,7 +32,7 @@ See the [README](README.md) for installing and building.
    multi-monitor and mixed-DPI placement can be diagnosed without attaching
    DebugView. The Start menu, Search and Notification Center lines show
    where Windows put the window and where it was moved; repairs to a taskbar
-   (see 11) are logged there too. At 1 MB the file is renamed
+   (see 13) are logged there too. At 1 MB the file is renamed
    `windhawk_popup_log.old.txt` and a new one is started.
 
 4. **The keyboard layout flyout opens above the language indicator.**
@@ -78,30 +78,58 @@ See the [README](README.md) for installing and building.
    by itself, so leave it off to use this. Controlled by the
    `AutoHideShowUnderTaskbarOnly` setting (on by default).
 
+8. **`TaskItemsAlignment` setting: task buttons on the screen's centre.**
+   Upstream packs the task buttons at the island's left edge, next to the
+   tray. With `center` they sit on the screen's centre, as with Windows' own
+   Center alignment, and the bar's spare width (see 9) is split evenly on
+   both sides of them. At the automatic width the bar is just the buttons
+   and the tray, so it sits a little right of the screen's centre; near the
+   screen's right edge it grows to the left only, and a full-width bar looks
+   like Windows' own taskbar. The Start and Search menus open from the
+   buttons. Contributed by [Haddy18](https://github.com/Haddy18).
+   Controlled by the `TaskItemsAlignment` setting (`island`, the left edge,
+   by default).
+
+9. **`TaskbarWidthPercent` setting: the bar as a share of each screen.**
+   Upstream sizes the island from its content: the buttons, the tray and
+   `TrayTaskGap`. A percentage set here pins the bar's width to that share
+   of each screen's width instead, with the tray at its right end, so the
+   bar looks alike on screens of different sizes and display scales: 75
+   gives three quarters of every screen. The bar never gets narrower than
+   its buttons and tray, and at 100 it stops a pixel inside the screen's
+   edge, so the island isn't shrunk for it at any display scale. The bar's
+   background reaches its right end however wide it is: the background
+   Windows draws stopped at the edge of the surface the mod lays the
+   buttons out on, which a wide bar with its buttons at the left edge
+   reached past, leaving the rest of the bar see-through. Contributed by
+   [Haddy18](https://github.com/Haddy18), as a width in pixels. Controlled
+   by the `TaskbarWidthPercent` setting (0, the automatic width, by
+   default).
+
 ## Fixed
 
-8. **The system tray lines up with the island on Windows 11 25H2.**
-   On 25H2 the clock, battery, volume and language indicator sat above or
-   below the app icons by exactly `TaskbarOffsetY`, and came back that way
-   after every Explorer restart
-   ([upstream issues #26](https://github.com/DarkionAvey/windhawk-taskbar-centered-condensed/issues/26)
-   and [#30](https://github.com/DarkionAvey/windhawk-taskbar-centered-condensed/issues/30)).
-   The tray frame is shorter than the offset-expanded taskbar and relied on
-   XAML centring it implicitly, which 25H2 stopped doing; the fork pins its
-   vertical alignment to centre on every pass.
+10. **The system tray lines up with the island on Windows 11 25H2.**
+    On 25H2 the clock, battery, volume and language indicator sat above or
+    below the app icons by exactly `TaskbarOffsetY`, and came back that way
+    after every Explorer restart
+    ([upstream issues #26](https://github.com/DarkionAvey/windhawk-taskbar-centered-condensed/issues/26)
+    and [#30](https://github.com/DarkionAvey/windhawk-taskbar-centered-condensed/issues/30)).
+    The tray frame is shorter than the offset-expanded taskbar and relied on
+    XAML centring it implicitly, which 25H2 stopped doing; the fork pins its
+    vertical alignment to centre on every pass.
 
-9. **The mod loads on the September 2026 Windows update.**
-   Build 26100.9549 / 26200.9550 added a parameter to
-   `CTaskBand::_UpdateItemIcon` in `taskbar.dll`, and the mod, whose hook
-   only knew the old signature, stopped loading
-   ([upstream issue #34](https://github.com/DarkionAvey/windhawk-taskbar-centered-condensed/issues/34)).
-   The hook is optional, so a future change costs one layout trigger rather
-   than the whole mod. The October 2026 preview update (26100.9818 /
-   26200.9818) was such a change: it renamed the parameter's element type
-   from `TaskbarIcon::Variant` to `TaskbarIcon::IconMetrics`. The hook
-   accepts all three signatures.
+11. **The mod loads on the September 2026 Windows update.**
+    Build 26100.9549 / 26200.9550 added a parameter to
+    `CTaskBand::_UpdateItemIcon` in `taskbar.dll`, and the mod, whose hook
+    only knew the old signature, stopped loading
+    ([upstream issue #34](https://github.com/DarkionAvey/windhawk-taskbar-centered-condensed/issues/34)).
+    The hook is optional, so a future change costs one layout trigger rather
+    than the whole mod. The October 2026 preview update (26100.9818 /
+    26200.9818) was such a change: it renamed the parameter's element type
+    from `TaskbarIcon::Variant` to `TaskbarIcon::IconMetrics`. The hook
+    accepts all three signatures.
 
-10. **The Notification Center opens beside the island from the first click.**
+12. **The Notification Center opens beside the island from the first click.**
     Upstream moves the clock and calendar flyout as Explorer reveals it, and
     recognises it by its window title. On the first open after Explorer
     starts, the window is revealed before it has a size or that title, so it
@@ -112,7 +140,7 @@ See the [README](README.md) for installing and building.
     the `MoveFlyoutNotificationCenter` and `NotificationCenterPrimaryOnly`
     settings.
 
-11. **Taskbars on several monitors are kept apart, and survive display changes.**
+13. **Taskbars on several monitors are kept apart, and survive display changes.**
     Each taskbar is matched to its monitor by the `TaskbarMonitor` property
     Explorer sets on it, not by where its window happens to be: an
     auto-hidden taskbar parked over the monitor below it was styled and
@@ -130,7 +158,7 @@ See the [README](README.md) for installing and building.
     menu part-way across the wrong monitor; Search still follows the
     taskbar whose Search button was clicked.
 
-12. **The running-app underline sits below the icon, not behind it.**
+14. **The running-app underline sits below the icon, not behind it.**
     Windows keeps a task button's underline a fixed distance up from the
     button's bottom edge and centres the icon, so a bigger icon or a shorter
     taskbar put the underline behind the icon's bottom edge. The icon is
@@ -144,7 +172,7 @@ See the [README](README.md) for installing and building.
     any display scale. The progress bar some apps show on their button gets
     the same move.
 
-13. **Start no longer freezes waiting on a flyout.**
+15. **Start no longer freezes waiting on a flyout.**
     Start could freeze until Explorer was restarted, mostly on opening
     Settings from it. Just before Explorer shows the Start menu, Search or
     the Notification Center, the mod moves the window, which belongs to
@@ -159,7 +187,7 @@ See the [README](README.md) for installing and building.
     `SetWindowPos` hook, which sees every window move in Explorer, now
     reads settings and process names only for the windows it changes.
 
-14. **Explorer's helper processes no longer crash on exit.**
+16. **Explorer's helper processes no longer crash on exit.**
     Explorer starts short-lived helper processes, for example to open an
     app from `shell:AppsFolder` or to host folder windows, and the mod
     loaded into each one. A `std::thread` still joinable at exit ends the
@@ -170,7 +198,7 @@ See the [README](README.md) for installing and building.
     Windows threads, and a helper started with arguments while another
     Explorer owns the taskbar skips the mod altogether.
 
-15. **Explorer no longer hangs on its first start after a Windows update.**
+17. **Explorer no longer hangs on its first start after a Windows update.**
     When an update replaces the taskbar's DLLs, Windhawk has to download
     their symbols for this mod from Microsoft before it can hook them, since
     Windhawk's online symbol cache only covers mods from its catalog; the
@@ -184,7 +212,7 @@ See the [README](README.md) for installing and building.
     Explorer runs with Windows' own taskbar sizes, and the taskbar is
     restyled as soon as the hooks are in.
 
-16. **Explorer no longer re-reads symbol files on every start.**
+18. **Explorer no longer re-reads symbol files on every start.**
     Windhawk caches the symbols a mod looks up, one entry per DLL, but a
     lookup that misses replaces the entry with its own symbols. The mod
     looks up symbols in `taskbar.dll`, `Taskbar.View.dll`, `SystemTray.dll`
@@ -194,7 +222,7 @@ See the [README](README.md) for installing and building.
     the symbols of the earlier lookups on its DLL, so the cache holds them
     all.
 
-17. **The Start button's hooks are set when Explorer starts with the mod on.**
+19. **The Start button's hooks are set when Explorer starts with the mod on.**
     Both bundled mods hooked `LoadLibraryExW` to catch `Taskbar.View.dll`
     loading, but Windhawk lets a mod hook a function only once and refused
     the second hook. So whenever Explorer started with the mod already
@@ -203,7 +231,7 @@ See the [README](README.md) for installing and building.
     right-click menu (see 5); they worked only after the mod was turned on
     in a running Explorer. The two now share one hook.
 
-18. **The mod loads when Microsoft is late with a Windows update's symbols.**
+20. **The mod loads when Microsoft is late with a Windows update's symbols.**
     Windhawk finds the functions the mod hooks in the symbol files that
     Microsoft publishes for each Windows build. The November 2026 update
     (26100.9974 / 26200.9974) arrived before its symbol files did, so the
@@ -217,7 +245,7 @@ See the [README](README.md) for installing and building.
     Microsoft (see [Symbol cache](README.md#symbol-cache) in the README). For a Windows build that isn't
     there, the usual case, that costs one small request to GitHub.
 
-19. **The mod works with Windows' new taskbar layout.**
+21. **The mod works with Windows' new taskbar layout.**
     Windows 11 is switching to a new taskbar layout as a staged rollout, so
     it can turn up after a restart with no update installed, as it did on
     build 26200.10075. The taskbar frame is now the root of the taskbar's
@@ -243,8 +271,8 @@ See the [README](README.md) for installing and building.
     and on unload puts back exactly those, and leaves a fill it never
     replaced alone.
 
-20. **App icons no longer go missing after a virtual desktop switch.**
-    With Windows' new taskbar layout (see 19), the button of a running app
+22. **App icons no longer go missing after a virtual desktop switch.**
+    With Windows' new taskbar layout (see 21), the button of a running app
     often came back from a virtual desktop switch without its icon: the
     button was there and worked, but its image wasn't drawn. Windows' own
     taskbar does the same with the mod off; pinned apps that stay on every
@@ -260,7 +288,7 @@ See the [README](README.md) for installing and building.
     fork leaves the icon to Windows while the placeholder shows, and gives
     the icon back to any button that shows neither.
 
-21. **No more white strips above the island's ends.**
+23. **No more white strips above the island's ends.**
     Under the island the taskbar window has a surface of its own, which is
     see-through where it's black. White could be left in it beside the
     island, and where the island later reached over it, it showed as white
@@ -268,7 +296,7 @@ See the [README](README.md) for installing and building.
     clip keeps (see 1), until Explorer was restarted. The fork now paints
     that surface black each time a taskbar's clip changes.
 
-22. **Flyouts open at their buttons again after many windows were closed.**
+24. **Flyouts open at their buttons again after many windows were closed.**
     The mod lays the taskbar's row of buttons out on a surface wider than
     the screen, sized from the buttons in it, so that Windows has room for
     every button. Windows keeps the buttons of closed windows to reuse them,
@@ -279,7 +307,7 @@ See the [README](README.md) for installing and building.
     opened far from them, such as Task View's desktop previews at the right
     edge of the screen. The fork leaves parked buttons out.
 
-23. **Search no longer gets stuck opening in the screen's top-left corner.**
+25. **Search no longer gets stuck opening in the screen's top-left corner.**
     Search's window covers the whole screen until Search sizes it to its
     panel, which it does once, the first time it opens. The mod moved the
     window just before it showed, and that move also passed on the size
@@ -290,18 +318,18 @@ See the [README](README.md) for installing and building.
     fork now only passes a window's size on when it changes it, and leaves
     a window that still covers the screen where Windows puts it.
 
-24. **New buttons no longer leave an empty slot while many apps open.**
+26. **New buttons no longer leave an empty slot while many apps open.**
     Windows slides the icon of a new button up into place from below. The
-    fork's brief hiding of icons (see 20) also covers new buttons, and when
+    fork's brief hiding of icons (see 22) also covers new buttons, and when
     it caught an icon as its slide began, the icon could stop below its
     place, where the island cut it off: an empty slot with a sliver of the
     icon at its bottom edge, seen while 50 windows were opening. The fork
     now leaves an icon alone while Windows slides it in, and puts an icon
     back in place if it is still off its place well after its slide should
     have ended. Windows doesn't slide icons in on a virtual desktop switch,
-    so the fix for 20 works there as before.
+    so the fix for 22 works there as before.
 
-25. **Task View's desktop previews open above the taskbar on every monitor.**
+27. **Task View's desktop previews open above the taskbar on every monitor.**
     Hovering Task View opens the previews above the Task View button, at the
     place the taskbar last reported for it. The taskbar reports that place
     when the button moves, as it does on a centered taskbar whenever a
@@ -313,6 +341,35 @@ See the [README](README.md) for installing and building.
     on a second monitor, whose taskbar stays hidden while the main one is in
     use. While a taskbar is shown, the fork now moves such a place back onto
     the taskbar.
+
+28. **The redesigned Start menu opens at the Start button again.**
+    Windows' new Start menu has a window as wide as the screen and draws its
+    panel in the middle of it, or at its left with Windows' taskbar
+    alignment set to Left. `MoveFlyoutStartMenu` moved that window as if it
+    were the panel, which a window as wide as the screen can't do, so Start
+    always opened in the middle of the screen wherever the Start button
+    was. A part of the mod inside the Start menu's process now records
+    where Start draws its panel, and Explorer slides the whole window so the
+    panel opens where Search does. The window keeps its size, so Start
+    doesn't lay itself out again. Start shows where the panel is only after
+    it opens, so the mod remembers it per screen width and display scale
+    (not per screen, as Windows renames screens when one is turned off and
+    on again). On a screen of a new width or scale, the first open is placed
+    by a guess from the last panel remembered, as the panel keeps its size
+    and stays in the middle of the window (or at its left). Only the very
+    first open, with nothing remembered yet, opens in the middle, and the
+    first after the panel changes size is placed for its old size. The
+    classic Start menu is placed as before.
+
+29. **The taskbar's blur no longer stays flat grey after Task View's
+    previews close.** With the main taskbar auto-hidden, closing the
+    desktop previews that open from Task View on a second monitor could
+    leave that monitor's taskbar a flat grey until something redrew the
+    screen, such as the main taskbar coming back or a screenshot. Windows
+    gave the blur black instead of the desktop behind the taskbar, and the
+    grey is the blur's colour for black. When one of Explorer's own popups
+    closes, the fork now rebuilds each taskbar's blur three times over the
+    next second, so it picks up the desktop again.
 
 Everything else — the island auto-scaling, the WindhawkBlur engine, the
 Y-above-taskbar clamp and Notification-Center detection — is upstream's

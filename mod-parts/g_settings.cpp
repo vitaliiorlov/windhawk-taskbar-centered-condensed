@@ -25,7 +25,7 @@ struct ModSettings {
   double userDefinedTaskbarBorderThickness;
   bool userDefinedFullWidthTaskbarBackground;
   bool userDefinedCenterTaskItems;
-  int userDefinedTaskbarWidth;
+  int userDefinedTaskbarWidthPercent;
   bool userDefinedIgnoreShowDesktopButton;
   bool userDefinedStyleTrayArea;
   bool userDefinedTrayAreaDivider;
