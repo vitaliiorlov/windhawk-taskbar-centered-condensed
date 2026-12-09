@@ -2,7 +2,7 @@
 // @id              taskbar-dock-like-vo
 // @name            TAI (taskbar as island) for Windows 11 - vo fork
 // @description     Centers and floats the taskbar as an animated dock. Fork changes are linked under Details.
-// @version         1.5.290-vo
+// @version         1.5.291-vo
 // @author          vitaliiorlov (fork of DarkionAvey)
 // @github          https://github.com/vitaliiorlov/windhawk-taskbar-centered-condensed
 // @include         explorer.exe
@@ -737,8 +737,12 @@ static HMONITOR GetFlyoutLayoutMonitorTai(HWND flyoutWindow) {
 // keeps its size, so Start's layout is untouched.
 //
 // The region comes after the window is shown, so a record is from an earlier
-// open: the first open on a monitor, and the first after the panel changes
-// size, still show the panel where Windows put it.
+// open: the first open in a window of a new width or DPI, and the first after
+// the panel changes size, still show the panel where Windows put it. Records
+// are kept per window width and DPI, not per monitor: the panel's place across
+// the window follows only those, and Windows renames monitors (DISPLAY1 and
+// DISPLAY2 trade names when a screen is turned off and on again), which gave
+// each screen the other's record and an open in the middle.
 struct StartMenuFrameRecordTai {
   int32_t version;
   int32_t windowWidth;
@@ -749,12 +753,12 @@ struct StartMenuFrameRecordTai {
   int32_t frameRight;
 };
 constexpr int32_t kStartMenuFrameRecordVersionTai = 1;
-static std::wstring GetStartMenuFrameValueNameTai(
-    const std::wstring& monitorName) {
-  return L"startMenuFrame_" + monitorName;
+static std::wstring GetStartMenuFrameValueNameTai(int windowWidth, UINT dpi) {
+  return L"startMenuFrame_" + std::to_wstring(windowWidth) + L"px_" +
+         std::to_wstring(dpi) + L"dpi";
 }
 // In the Start menu's process: stores where the panel is in a window of this
-// size and DPI on this monitor, unless that is already stored.
+// width and DPI, unless that is already stored. The monitor is only logged.
 void StoreStartMenuFrameTai(const std::wstring& monitorName,
                             int windowWidth,
                             int windowHeight,
@@ -764,7 +768,8 @@ void StoreStartMenuFrameTai(const std::wstring& monitorName,
   const StartMenuFrameRecordTai record{
       kStartMenuFrameRecordVersionTai, windowWidth, windowHeight,
       static_cast<int32_t>(dpi),       frameLeft,   frameRight};
-  const std::wstring valueName = GetStartMenuFrameValueNameTai(monitorName);
+  const std::wstring valueName =
+      GetStartMenuFrameValueNameTai(windowWidth, dpi);
   StartMenuFrameRecordTai stored{};
   if (Wh_GetBinaryValue(valueName.c_str(), &stored, sizeof(stored)) ==
           sizeof(stored) &&
@@ -780,18 +785,16 @@ void StoreStartMenuFrameTai(const std::wstring& monitorName,
            windowHeight, dpi);
   }
 }
-// In Explorer: the stored panel, if it was stored for a window of this width
-// and DPI on this monitor. The window's height is left out: the panel's place
-// across the window follows its width, and the height can differ from one
-// open to the next, which made every change of height an open where Windows
-// put the panel, as one record is kept per monitor.
-bool GetStartMenuFrameTai(const std::wstring& monitorName,
-                          int windowWidth,
+// In Explorer: the stored panel for a window of this width and DPI, if there
+// is one. The window's height is left out: the panel's place across the
+// window follows its width, and the height can differ from one open to the
+// next.
+bool GetStartMenuFrameTai(int windowWidth,
                           UINT dpi,
                           int* frameLeft,
                           int* frameWidth) {
   StartMenuFrameRecordTai record{};
-  if (Wh_GetBinaryValue(GetStartMenuFrameValueNameTai(monitorName).c_str(),
+  if (Wh_GetBinaryValue(GetStartMenuFrameValueNameTai(windowWidth, dpi).c_str(),
                         &record, sizeof(record)) != sizeof(record) ||
       record.version != kStartMenuFrameRecordVersionTai ||
       record.windowWidth != windowWidth ||
@@ -5946,9 +5949,8 @@ if (target == DwmTarget::StartMenu) {
   int startMenuFrameWidthPx = 0;
   const bool hasStartMenuFrame =
       windowDpiX == monitorDpiX &&
-      GetStartMenuFrameTai(monitorName, targetRect.right - targetRect.left,
-                           windowDpiX, &startMenuFrameLeftPx,
-                           &startMenuFrameWidthPx);
+      GetStartMenuFrameTai(targetRect.right - targetRect.left, windowDpiX,
+                           &startMenuFrameLeftPx, &startMenuFrameWidthPx);
   if (g_settings_startbuttonposition.startMenuOnTheLeft && !g_unloading &&
       hasStartMenuFrame) {
     // The panel goes where the Search branch below puts the Search panel. The

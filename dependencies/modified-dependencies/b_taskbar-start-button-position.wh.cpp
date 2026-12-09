@@ -1568,9 +1568,8 @@ if (target == DwmTarget::StartMenu) {
   int startMenuFrameWidthPx = 0;
   const bool hasStartMenuFrame =
       windowDpiX == monitorDpiX &&
-      GetStartMenuFrameTai(monitorName, targetRect.right - targetRect.left,
-                           windowDpiX, &startMenuFrameLeftPx,
-                           &startMenuFrameWidthPx);
+      GetStartMenuFrameTai(targetRect.right - targetRect.left, windowDpiX,
+                           &startMenuFrameLeftPx, &startMenuFrameWidthPx);
   if (g_settings_startbuttonposition.startMenuOnTheLeft && !g_unloading &&
       hasStartMenuFrame) {
     // The panel goes where the Search branch below puts the Search panel. The
