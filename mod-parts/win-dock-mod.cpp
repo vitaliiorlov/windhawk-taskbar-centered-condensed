@@ -5408,6 +5408,172 @@ static void StopNotificationCenterHookWaitTai() {
   }
 }
 
+// Fork addition: rebuilds the taskbars' WindhawkBlur after one of Explorer's
+// own XAML popups closes: the Task View button's desktops flyout, the desktop
+// switch indicator and the others shown in an XamlExplorerHostIslandWindow.
+// Seen with the desktops flyout on a second monitor while the main taskbar was
+// auto-hidden: as the flyout closed, DWM gave that monitor's taskbar blur
+// black instead of the desktop behind it, and the blur kept it, so the bar
+// showed the blur's flat colour for black (#202020 with dark settings) until
+// something redrew the screen, like the main taskbar coming back or a
+// screenshot. A new backdrop brush gets a new backdrop (see
+// RebuildWindhawkBlurBackdropsTai). Done a few times over the next second, in
+// case the popup's window goes away a little after it hides. A WinEvent hook
+// on a thread of its own, which pumps the messages the hook is called from and
+// is stopped before the mod unloads. A Win32 thread for the reason given at
+// g_notificationCenterHookWaitThread.
+static HANDLE g_explorerPopupWatcherThreadTai = nullptr;
+static DWORD g_explorerPopupWatcherThreadIdTai = 0;
+// The watcher thread's own state.
+static std::vector<HWND> g_shownExplorerPopupsTai;
+static ULONGLONG g_backdropRebuildFromMsTai = 0;
+static size_t g_backdropRebuildPassTai = 0;
+static UINT_PTR g_backdropRebuildTimerTai = 0;
+// From the moment the popup hid.
+constexpr UINT kBackdropRebuildDelaysMsTai[] = {60, 250, 800};
+constexpr size_t kMaxShownExplorerPopupsTai = 32;
+
+static void ScheduleBackdropRebuildPassTai();
+
+static void CALLBACK BackdropRebuildTimerProcTai(HWND, UINT, UINT_PTR, DWORD) {
+  KillTimer(nullptr, g_backdropRebuildTimerTai);
+  g_backdropRebuildTimerTai = 0;
+  if (g_unloading) {
+    return;
+  }
+  size_t pass = ++g_backdropRebuildPassTai;
+  HWND hTaskbarWnd = FindCurrentProcessTaskbarWnd();
+  if (hTaskbarWnd && IsWindow(hTaskbarWnd)) {
+    RunFromWindowThread(
+        hTaskbarWnd,
+        [](void* param) {
+          const size_t rebuilt = RebuildWindhawkBlurBackdropsTai();
+          if (rebuilt) {
+            Wh_Log(L"[Backdrop] An Explorer popup closed: rebuilt %zu taskbar "
+                   L"blur(s), pass %zu of %zu",
+                   rebuilt, *static_cast<size_t*>(param),
+                   ARRAYSIZE(kBackdropRebuildDelaysMsTai));
+          }
+        },
+        &pass);
+  }
+  ScheduleBackdropRebuildPassTai();
+}
+
+static void ScheduleBackdropRebuildPassTai() {
+  if (g_backdropRebuildTimerTai) {
+    KillTimer(nullptr, g_backdropRebuildTimerTai);
+    g_backdropRebuildTimerTai = 0;
+  }
+  if (g_unloading ||
+      g_backdropRebuildPassTai >= ARRAYSIZE(kBackdropRebuildDelaysMsTai)) {
+    return;
+  }
+  const ULONGLONG dueMs = g_backdropRebuildFromMsTai +
+                          kBackdropRebuildDelaysMsTai[g_backdropRebuildPassTai];
+  const ULONGLONG nowMs = GetTickCount64();
+  g_backdropRebuildTimerTai = SetTimer(
+      nullptr, 0,
+      dueMs > nowMs ? static_cast<UINT>(dueMs - nowMs) : USER_TIMER_MINIMUM,
+      BackdropRebuildTimerProcTai);
+}
+
+static void CALLBACK ExplorerPopupWinEventProcTai(HWINEVENTHOOK,
+                                                  DWORD event,
+                                                  HWND hwnd,
+                                                  LONG idObject,
+                                                  LONG idChild,
+                                                  DWORD,
+                                                  DWORD) {
+  if (g_unloading || !hwnd || idObject != OBJID_WINDOW ||
+      idChild != CHILDID_SELF) {
+    return;
+  }
+  auto& shown = g_shownExplorerPopupsTai;
+  const auto it = std::find(shown.begin(), shown.end(), hwnd);
+  if (event == EVENT_OBJECT_SHOW) {
+    // The class is read while the window still exists: by the time a hide
+    // or destroy event arrives here, the window can be gone.
+    WCHAR className[64];
+    if (it == shown.end() &&
+        GetClassNameW(hwnd, className, ARRAYSIZE(className)) &&
+        wcscmp(className, L"XamlExplorerHostIslandWindow") == 0) {
+      if (shown.size() >= kMaxShownExplorerPopupsTai) {
+        shown.erase(shown.begin());
+      }
+      shown.push_back(hwnd);
+    }
+    return;
+  }
+  // EVENT_OBJECT_HIDE or EVENT_OBJECT_DESTROY.
+  if (it == shown.end()) {
+    return;
+  }
+  shown.erase(it);
+  g_backdropRebuildFromMsTai = GetTickCount64();
+  g_backdropRebuildPassTai = 0;
+  ScheduleBackdropRebuildPassTai();
+}
+
+static DWORD WINAPI ExplorerPopupWatcherThreadTai(LPVOID) {
+  MSG msg;
+  // Makes the message queue, so StopExplorerPopupWatcherTai can post to it.
+  PeekMessageW(&msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
+  // EVENT_OBJECT_DESTROY, EVENT_OBJECT_SHOW and EVENT_OBJECT_HIDE, for
+  // Explorer's own windows only.
+  HWINEVENTHOOK hook = SetWinEventHook(
+      EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, nullptr,
+      ExplorerPopupWinEventProcTai, GetCurrentProcessId(), 0,
+      WINEVENT_OUTOFCONTEXT);
+  if (!hook) {
+    Wh_Log(L"[Backdrop] Failed to watch Explorer's popups: %lu",
+           GetLastError());
+  }
+  while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    DispatchMessageW(&msg);
+  }
+  if (g_backdropRebuildTimerTai) {
+    KillTimer(nullptr, g_backdropRebuildTimerTai);
+    g_backdropRebuildTimerTai = 0;
+  }
+  if (hook) {
+    UnhookWinEvent(hook);
+  }
+  g_shownExplorerPopupsTai.clear();
+  return 0;
+}
+
+// Wh_ModAfterInit.
+static void StartExplorerPopupWatcherTai() {
+  if (g_explorerPopupWatcherThreadTai) {
+    return;
+  }
+  g_explorerPopupWatcherThreadTai =
+      CreateThread(nullptr, 0, ExplorerPopupWatcherThreadTai, nullptr, 0,
+                   &g_explorerPopupWatcherThreadIdTai);
+  if (!g_explorerPopupWatcherThreadTai) {
+    Wh_Log(L"[Backdrop] Failed to start the popup watcher: %lu",
+           GetLastError());
+  }
+}
+
+// Wh_ModBeforeUninit and Wh_ModUninit. Retries the quit message until the
+// thread has its message queue, or has ended.
+static void StopExplorerPopupWatcherTai() {
+  if (!g_explorerPopupWatcherThreadTai) {
+    return;
+  }
+  while (!PostThreadMessageW(g_explorerPopupWatcherThreadIdTai, WM_QUIT, 0,
+                             0) &&
+         WaitForSingleObject(g_explorerPopupWatcherThreadTai, 10) ==
+             WAIT_TIMEOUT) {
+  }
+  WaitForSingleObject(g_explorerPopupWatcherThreadTai, INFINITE);
+  CloseHandle(g_explorerPopupWatcherThreadTai);
+  g_explorerPopupWatcherThreadTai = nullptr;
+  g_explorerPopupWatcherThreadIdTai = 0;
+}
+
 // Fork addition: open the taskbar's right-click menus at the island instead of
 // at the edges of the screen -- the clock's and the system tray icons'
 // (network, volume, battery, language and the rest) at its right end, the
@@ -7438,6 +7604,8 @@ void Wh_ModAfterInit() {
   ScheduleInitialExplorerStyleApply();
   // Fork addition: see CActionCenterExperienceManager_GetViewPosition_Hook.
   StartNotificationCenterHookWaitTai();
+  // Fork addition: see g_explorerPopupWatcherThreadTai.
+  StartExplorerPopupWatcherTai();
 }
 void Wh_ModBeforeUninit() {
   if (g_PartialMode) {
@@ -7445,6 +7613,8 @@ void Wh_ModBeforeUninit() {
   }
   // Fork addition: see CActionCenterExperienceManager_GetViewPosition_Hook.
   StopNotificationCenterHookWaitTai();
+  // Fork addition: see g_explorerPopupWatcherThreadTai.
+  StopExplorerPopupWatcherTai();
   // Fork addition: see RunModuleHooksTai.
   JoinModuleHookWorkersTai();
   g_unloading = true;
@@ -7479,6 +7649,8 @@ void Wh_ModUninit() {
   // Fork addition: see RunModuleHooksTai. A module can still load between
   // Wh_ModBeforeUninit and the removal of the LoadLibraryExW hook.
   JoinModuleHookWorkersTai();
+  // Fork addition: belt-and-braces, it is stopped in Wh_ModBeforeUninit.
+  StopExplorerPopupWatcherTai();
   // Fork addition: belt-and-braces. Do not rely on a final g_unloading
   // ApplyStyle pass reaching the region update -- it has several earlier
   // return paths.
