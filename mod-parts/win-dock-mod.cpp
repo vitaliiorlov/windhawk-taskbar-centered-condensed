@@ -5435,8 +5435,15 @@ constexpr size_t kMaxShownExplorerPopupsTai = 32;
 
 static void ScheduleBackdropRebuildPassTai();
 
-static void CALLBACK BackdropRebuildTimerProcTai(HWND, UINT, UINT_PTR, DWORD) {
-  KillTimer(nullptr, g_backdropRebuildTimerTai);
+static void CALLBACK BackdropRebuildTimerProcTai(HWND,
+                                                 UINT,
+                                                 UINT_PTR timerId,
+                                                 DWORD) {
+  KillTimer(nullptr, timerId);
+  // A WM_TIMER already queued for a timer that was replaced since.
+  if (timerId != g_backdropRebuildTimerTai) {
+    return;
+  }
   g_backdropRebuildTimerTai = 0;
   if (g_unloading) {
     return;
