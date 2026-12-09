@@ -6161,8 +6161,11 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
   // content (buttons plus tray) is the lower bound, even when it is wider than
   // the screen: the island scale then shrinks the bar to fit, as it does
   // without a width. The upper bound leaves the background padding out, so a
-  // large width never makes the bar wider than the screen. A value that had to
-  // be clamped is logged (once per applied width) so a "nothing happened" is
+  // large width never makes the bar wider than the screen, plus one physical
+  // pixel: at fractional scales (125, 175, 225%) a bar exactly that wide can
+  // snap a pixel past one screen edge, and the island would then shrink by a
+  // fraction of a percent and soften the icons. A value that had to be
+  // clamped is logged (once per applied width) so a "nothing happened" is
   // never silent.
   //
   // TaskItemsAlignment: `island` centres the bar and packs the buttons at its
@@ -6179,7 +6182,8 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
   const float minimumContentWidth =
       static_cast<float>(childrenWidthTaskbar) + static_cast<float>(trayFrameWidth);
   const float maximumContentWidth =
-      std::max(0.0f, static_cast<float>(rootWidth) - (taskbarBackgroundPadding * 2.0f));
+      std::max(0.0f, static_cast<float>(rootWidth) - (taskbarBackgroundPadding * 2.0f) -
+                         1.0f / rasterizationScale);
   const float fixedTaskbarWidth =
       g_settings.userDefinedTaskbarWidth > 0
           ? static_cast<float>(g_settings.userDefinedTaskbarWidth)
