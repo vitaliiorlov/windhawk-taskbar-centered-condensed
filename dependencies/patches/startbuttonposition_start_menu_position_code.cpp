@@ -24,7 +24,40 @@ if (target == DwmTarget::StartMenu) {
       (g_lastRecordedStartMenuWidth > 0)
           ? static_cast<int>((g_lastRecordedStartMenuWidth * dpiScale) + 0.5f)
           : cx;
-  if (g_settings_startbuttonposition.startMenuOnTheLeft && !g_unloading) {
+  // Fork addition: the redesigned Start menu, whose window spans the monitor
+  // with the panel inside it. See StartMenuFrameRecordTai.
+  int startMenuFrameLeftPx = 0;
+  int startMenuFrameWidthPx = 0;
+  const bool hasStartMenuFrame =
+      windowDpiX == monitorDpiX &&
+      GetStartMenuFrameTai(monitorName, targetRect.right - targetRect.left,
+                           targetRect.bottom - targetRect.top, windowDpiX,
+                           &startMenuFrameLeftPx, &startMenuFrameWidthPx);
+  if (g_settings_startbuttonposition.startMenuOnTheLeft && !g_unloading &&
+      hasStartMenuFrame) {
+    // The panel goes where the Search branch below puts the Search panel. The
+    // window keeps its size, and more than half of it stays on its monitor,
+    // so Windows keeps it laid out for that monitor.
+    g_startMenuWnd = hwnd;
+    int frameLocalX = static_cast<int>(
+        absStartX - (alignFlyoutInner ? flyoutInnerPaddingPx
+                                      : (startMenuFrameWidthPx / 2.0f)));
+    frameLocalX = std::max(
+        0, std::min(frameLocalX,
+                    static_cast<int>(absRootWidth) - startMenuFrameWidthPx));
+    const int halfWindowWidth = cx / 2;
+    const int monitorRight = monitorInfo.rcMonitor.right;
+    x = std::clamp(monitorLeft + frameLocalX - startMenuFrameLeftPx,
+                   monitorLeft - halfWindowWidth + 1,
+                   monitorRight - halfWindowWidth - 1);
+    if (hasTaskbarAlignedY) {
+      y = taskbarAlignedY;
+    }
+    RememberStartMenuPlacementTai(hwnd, RECT{x, y, x + cx, y + cy}, monitor);
+    Wh_Log(L"[StartMenu] panel %d px wide at %d in its window, window to x=%d",
+           startMenuFrameWidthPx, startMenuFrameLeftPx, x);
+  } else if (g_settings_startbuttonposition.startMenuOnTheLeft &&
+             !g_unloading) {
     g_startMenuWnd = hwnd;
     g_startMenuOriginalWidth = cx;
     cx = startMenuWidthPx;

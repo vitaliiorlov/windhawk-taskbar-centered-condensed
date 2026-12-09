@@ -1785,9 +1785,15 @@ static float GetRasterizationScale(FrameworkElement const& element) {
 
 using StartDocked__StartSizingFrame_UpdateWindowRegion_WithArgs_t = void(WINAPI*)(void* pThis, winrt::Windows::Foundation::Size param1);
 StartDocked__StartSizingFrame_UpdateWindowRegion_WithArgs_t StartDocked__StartSizingFrame_UpdateWindowRegion_WithArgs_Original;
+// Fork addition: set while the classic Start menu sets its window region, so
+// RecordStartMenuFrameFromRegionTai leaves that region to this hook, which
+// has handled the classic Start menu all along.
+thread_local bool g_inStartDockedUpdateWindowRegionTai = false;
 void WINAPI StartDocked__StartSizingFrame_UpdateWindowRegion_WithArgs_Hook(void* pThis, winrt::Windows::Foundation::Size param1) {
  if (StartDocked__StartSizingFrame_UpdateWindowRegion_WithArgs_Original) {
+    g_inStartDockedUpdateWindowRegionTai = true;
     StartDocked__StartSizingFrame_UpdateWindowRegion_WithArgs_Original(pThis, param1);
+    g_inStartDockedUpdateWindowRegionTai = false;
   }
     Wh_Log(L"Method called: StartDocked__StartSizingFrame_UpdateWindowRegion (Width: %.2f, Height: %.2f)", param1.Width, param1.Height);
   const int measuredStartMenuWidth = static_cast<int>(param1.Width + 0.5f);
@@ -7103,6 +7109,18 @@ bool IsExplorer() {
   }
   return false;
 }
+// Fork addition: see RecordStartMenuFrameFromRegionTai.
+bool IsStartMenuProcessTai() {
+  wchar_t processPath[MAX_PATH];
+  if (GetModuleFileName(NULL, processPath, MAX_PATH)) {
+    const wchar_t* processName = wcsrchr(processPath, L'\\');
+    if (processName &&
+        _wcsicmp(processName + 1, L"StartMenuExperienceHost.exe") == 0) {
+      return true;
+    }
+  }
+  return false;
+}
 using SetWindowPos_t = BOOL(WINAPI*)(HWND hWnd, HWND hWndInsertAfter, int X, int Y, int cx, int cy, UINT uFlags);
 SetWindowPos_t SetWindowPos_Original = nullptr;
 std::wstring GetProcessExeName(DWORD processId) {
@@ -7202,10 +7220,57 @@ BOOL WINAPI SetWindowPos_Hook(HWND hWnd, HWND hWndInsertAfter, int X, int Y, int
   }
   return callOriginal();
 }
+// Fork addition: see StartMenuFrameRecordTai. Runs in the Start menu's
+// process with the region Start is about to give its window. The system owns
+// a region once it is set, so it is read first.
+void RecordStartMenuFrameFromRegionTai(HWND window, HRGN region) {
+  if (!window || !region || g_inStartDockedUpdateWindowRegionTai) {
+    return;
+  }
+  DWORD processId = 0;
+  WCHAR className[64];
+  if (!GetWindowThreadProcessId(window, &processId) ||
+      processId != GetCurrentProcessId() ||
+      !GetClassNameW(window, className, ARRAYSIZE(className)) ||
+      _wcsicmp(className, L"Windows.UI.Core.CoreWindow") != 0) {
+    return;
+  }
+  RECT box{};
+  RECT windowRect{};
+  const int regionType = GetRgnBox(region, &box);
+  if ((regionType != SIMPLEREGION && regionType != COMPLEXREGION) ||
+      !GetWindowRect(window, &windowRect)) {
+    return;
+  }
+  const int windowWidth = windowRect.right - windowRect.left;
+  const int windowHeight = windowRect.bottom - windowRect.top;
+  // Only a panel narrower than its window, as the redesigned Start menu's is.
+  if (windowWidth <= 0 || windowHeight <= 0 || box.left < 0 ||
+      box.right <= box.left || box.right > windowWidth ||
+      box.right - box.left >= windowWidth) {
+    return;
+  }
+  HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+  UINT dpiX = 0;
+  UINT dpiY = 0;
+  if (!monitor ||
+      FAILED(GetDpiForMonitor(monitor, MDT_DEFAULT, &dpiX, &dpiY)) ||
+      dpiX == 0) {
+    return;
+  }
+  StoreStartMenuFrameTai(GetMonitorName(monitor), windowWidth, windowHeight,
+                         dpiX, box.left, box.right);
+}
 // Fork addition: see TaskbarRevealZoneTai.
 using SetWindowRgn_t = decltype(&SetWindowRgn);
 SetWindowRgn_t SetWindowRgn_Original = nullptr;
 int WINAPI SetWindowRgn_Hook(HWND hWnd, HRGN hRgn, BOOL bRedraw) {
+  // Fork addition: in the Start menu's process this hook only records where
+  // Start draws its panel. See StartMenuFrameRecordTai.
+  if (g_PartialMode) {
+    RecordStartMenuFrameFromRegionTai(hWnd, hRgn);
+    return SetWindowRgn_Original(hWnd, hRgn, bRedraw);
+  }
   const bool ownCall = IsOwnTaskbarRegionCallTai(hWnd, hRgn);
   if (!ownCall && !g_unloading) {
     hRgn = FitWindowsTaskbarRegionTai(hWnd, hRgn);
@@ -7308,11 +7373,27 @@ BOOL Wh_ModInit() {
   if (!IsExplorer()) {
     g_PartialMode = true;
     Wh_Log(L"Not explorer.exe; setting g_PartialMode to true");
+    // Fork addition: see RecordStartMenuFrameFromRegionTai.
+    if (moduleUser32 && IsStartMenuProcessTai()) {
+      auto pSetWindowRgn =
+          (SetWindowRgn_t)GetProcAddress(moduleUser32, "SetWindowRgn");
+      if (!pSetWindowRgn ||
+          !WindhawkUtils::SetFunctionHook(pSetWindowRgn, SetWindowRgn_Hook,
+                                          &SetWindowRgn_Original)) {
+        Wh_Log(L"Failed to hook SetWindowRgn");
+      }
+    }
     // StartDocked.dll
     HMODULE moduleStartDocked = GetModuleHandle(L"StartDocked.dll");
     if (moduleStartDocked) {
       WindhawkUtils::SYMBOL_HOOK StartDockedDll_hook[] = {{{LR"(private: void __cdecl StartDocked::StartSizingFrame::UpdateWindowRegion(class Windows::Foundation::Size))"}, &StartDocked__StartSizingFrame_UpdateWindowRegion_WithArgs_Original, StartDocked__StartSizingFrame_UpdateWindowRegion_WithArgs_Hook}};
-      return HookSymbolsTai(moduleStartDocked, StartDockedDll_hook, ARRAYSIZE(StartDockedDll_hook));
+      // Fork addition: not fatal, so the SetWindowRgn hook above stays. The
+      // redesigned Start menu doesn't use this code (see
+      // StartMenuFrameRecordTai).
+      if (!HookSymbolsTai(moduleStartDocked, StartDockedDll_hook,
+                          ARRAYSIZE(StartDockedDll_hook))) {
+        Wh_Log(L"Failed to hook StartDocked.dll");
+      }
     }
     return true;
   }
@@ -7371,6 +7452,8 @@ void Wh_ModBeforeUninit() {
   UninitMinimizeAnimationCorrectionTai();
   Wh_ModBeforeUninitTBIconSize();
   Wh_ModBeforeUninitStartButtonPosition();
+  // Fork addition: see StartMenuFrameRecordTai.
+  RestoreStartMenuPlacementTai();
   RefreshSettings();
   HWND hTaskbarWnd = FindCurrentProcessTaskbarWnd();
   if (hTaskbarWnd && IsWindow(hTaskbarWnd)) {

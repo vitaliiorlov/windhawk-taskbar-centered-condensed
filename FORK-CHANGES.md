@@ -339,6 +339,20 @@ See the [README](README.md) for installing and building.
     use. While a taskbar is shown, the fork now moves such a place back onto
     the taskbar.
 
+28. **The redesigned Start menu opens at the Start button again.**
+    Windows' new Start menu has a window as wide as the screen and draws its
+    panel in the middle of it, or at its left with Windows' taskbar
+    alignment set to Left. `MoveFlyoutStartMenu` moved that window as if it
+    were the panel, which a window as wide as the screen can't do, so Start
+    always opened in the middle of the screen wherever the Start button
+    was. A part of the mod inside the Start menu's process now records
+    where Start draws its panel, and Explorer slides the whole window so the
+    panel opens where Search does. The window keeps its size, so Start
+    doesn't lay itself out again. Start shows where the panel is only after
+    it opens, so the first open on each monitor, and the first after the
+    panel changes size, still opens in the middle. The classic Start menu is
+    placed as before.
+
 Everything else — the island auto-scaling, the WindhawkBlur engine, the
 Y-above-taskbar clamp and Notification-Center detection — is upstream's
 code, used as-is. Earlier versions of this fork carried their own
