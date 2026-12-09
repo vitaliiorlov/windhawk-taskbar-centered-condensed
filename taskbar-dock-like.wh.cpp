@@ -2,7 +2,7 @@
 // @id              taskbar-dock-like-vo
 // @name            TAI (taskbar as island) for Windows 11 - vo fork
 // @description     Centers and floats the taskbar as an animated dock. Fork changes are linked under Details.
-// @version         1.5.288-vo
+// @version         1.5.289-vo
 // @author          vitaliiorlov (fork of DarkionAvey)
 // @github          https://github.com/vitaliiorlov/windhawk-taskbar-centered-condensed
 // @include         explorer.exe
@@ -721,6 +721,124 @@ static HMONITOR GetFlyoutLayoutMonitorTai(HWND flyoutWindow) {
   }
   return monitor;
 }
+// Fork addition: where the redesigned Start menu draws its panel.
+//
+// The Start menu Windows rolled out in 2025 (StartMenu.dll) has a window as
+// wide as its monitor and draws its panel inside it: in the middle with
+// Windows' own taskbar alignment set to Center, at the left with Left. About
+// 0.2 s after the window is shown, Start gives it a window region that cuts it
+// down to the panel. The DWM hook placed the window as if it were the panel,
+// and a window as wide as the monitor could only move a few pixels, so Start
+// kept opening where Windows puts it, in the middle of the screen. Resizing
+// the window to the panel would make Start lay itself out again for the new
+// size. Instead the Start menu's process records where its region puts the
+// panel (see RecordStartMenuFrameFromRegionTai), and the DWM hook slides the
+// whole window so the panel lands where the Search panel opens. The window
+// keeps its size, so Start's layout is untouched.
+//
+// The region comes after the window is shown, so a record is from an earlier
+// open: the first open on a monitor, and the first after the panel changes
+// size, still show the panel where Windows put it.
+struct StartMenuFrameRecordTai {
+  int32_t version;
+  int32_t windowWidth;
+  int32_t windowHeight;
+  int32_t dpi;
+  // Physical pixels from the window's left edge.
+  int32_t frameLeft;
+  int32_t frameRight;
+};
+constexpr int32_t kStartMenuFrameRecordVersionTai = 1;
+static std::wstring GetStartMenuFrameValueNameTai(
+    const std::wstring& monitorName) {
+  return L"startMenuFrame_" + monitorName;
+}
+// In the Start menu's process: stores where the panel is in a window of this
+// size and DPI on this monitor, unless that is already stored.
+void StoreStartMenuFrameTai(const std::wstring& monitorName,
+                            int windowWidth,
+                            int windowHeight,
+                            UINT dpi,
+                            int frameLeft,
+                            int frameRight) {
+  const StartMenuFrameRecordTai record{
+      kStartMenuFrameRecordVersionTai, windowWidth, windowHeight,
+      static_cast<int32_t>(dpi),       frameLeft,   frameRight};
+  const std::wstring valueName = GetStartMenuFrameValueNameTai(monitorName);
+  StartMenuFrameRecordTai stored{};
+  if (Wh_GetBinaryValue(valueName.c_str(), &stored, sizeof(stored)) ==
+          sizeof(stored) &&
+      stored.version == record.version &&
+      stored.windowWidth == record.windowWidth &&
+      stored.windowHeight == record.windowHeight && stored.dpi == record.dpi &&
+      stored.frameLeft == record.frameLeft &&
+      stored.frameRight == record.frameRight) {
+    return;
+  }
+  if (Wh_SetBinaryValue(valueName.c_str(), &record, sizeof(record))) {
+    Wh_Log(L"[StartMenu] %s: panel at %d-%d in a %dx%d window, DPI %u",
+           monitorName.c_str(), frameLeft, frameRight, windowWidth,
+           windowHeight, dpi);
+  }
+}
+// In Explorer: the stored panel, if it was stored for a window of this size
+// and DPI on this monitor.
+bool GetStartMenuFrameTai(const std::wstring& monitorName,
+                          int windowWidth,
+                          int windowHeight,
+                          UINT dpi,
+                          int* frameLeft,
+                          int* frameWidth) {
+  StartMenuFrameRecordTai record{};
+  if (Wh_GetBinaryValue(GetStartMenuFrameValueNameTai(monitorName).c_str(),
+                        &record, sizeof(record)) != sizeof(record) ||
+      record.version != kStartMenuFrameRecordVersionTai ||
+      record.windowWidth != windowWidth ||
+      record.windowHeight != windowHeight ||
+      record.dpi != static_cast<int32_t>(dpi) || record.frameLeft < 0 ||
+      record.frameRight <= record.frameLeft ||
+      record.frameRight > windowWidth) {
+    return false;
+  }
+  *frameLeft = record.frameLeft;
+  *frameWidth = record.frameRight - record.frameLeft;
+  return true;
+}
+// Fork addition: the Start menu window as the DWM hook last slid it (see
+// StartMenuFrameRecordTai). The slide can leave up to half of the window on
+// the next monitor or past the screen's edge, and GetFlyoutLayoutMonitorTai
+// then finds no monitor: it wants all but a sliver of the window on one.
+// Windows moves the window again only when it opens Start on another monitor
+// or the monitor's layout changes, so while the window is still where the
+// hook put it, it is still laid out for the monitor it was placed on.
+struct StartMenuPlacementTai {
+  HWND window;
+  RECT rect;
+  HMONITOR monitor;
+};
+static std::mutex g_startMenuPlacementMutexTai;
+static StartMenuPlacementTai g_startMenuPlacementTai{};
+void RememberStartMenuPlacementTai(HWND window,
+                                   const RECT& rect,
+                                   HMONITOR monitor) {
+  std::lock_guard<std::mutex> lock(g_startMenuPlacementMutexTai);
+  g_startMenuPlacementTai = {window, rect, monitor};
+}
+static HMONITOR GetPlacedStartMenuMonitorTai(HWND window) {
+  StartMenuPlacementTai placement;
+  {
+    std::lock_guard<std::mutex> lock(g_startMenuPlacementMutexTai);
+    placement = g_startMenuPlacementTai;
+  }
+  RECT rect{};
+  MONITORINFO monitorInfo{.cbSize = sizeof(MONITORINFO)};
+  if (!window || window != placement.window ||
+      !GetWindowRect(window, &rect) || !EqualRect(&rect, &placement.rect) ||
+      !GetMonitorInfoW(placement.monitor, &monitorInfo)) {
+    return nullptr;
+  }
+  return placement.monitor;
+}
 // Fork addition: which flyout ResolveFlyoutMonitorTai is placing.
 enum class FlyoutKindTai { StartMenu, Search, NotificationCenter };
 static std::atomic<uintptr_t> g_lastStartMenuMonitorTai{0};
@@ -739,7 +857,13 @@ HMONITOR ResolveFlyoutMonitorTai(HWND flyoutWindow, FlyoutKindTai kind) {
   // with the Start menu, as its search pane, goes with it.
   constexpr ULONGLONG kStartMenuSearchPaneTtlMs = 500;
   if (kind != FlyoutKindTai::Search) {
-    if (HMONITOR monitor = GetFlyoutLayoutMonitorTai(flyoutWindow)) {
+    HMONITOR monitor = kind == FlyoutKindTai::StartMenu
+                           ? GetPlacedStartMenuMonitorTai(flyoutWindow)
+                           : nullptr;
+    if (!monitor) {
+      monitor = GetFlyoutLayoutMonitorTai(flyoutWindow);
+    }
+    if (monitor) {
       if (kind == FlyoutKindTai::StartMenu) {
         g_lastStartMenuMonitorTai.store(reinterpret_cast<uintptr_t>(monitor),
                                         std::memory_order_release);
@@ -816,6 +940,29 @@ void MoveFlyoutWindowTai(HWND window, int x, int y, int cx, int cy) {
   SetWindowPos(window, nullptr, x, y, cx, cy, flags);
   SendMessageTimeoutW(window, WM_NULL, 0, 0, SMTO_NORMAL | SMTO_ABORTIFHUNG,
                       kCatchUpTimeoutMs, nullptr);
+}
+// Fork addition: as the mod unloads, puts a Start menu window the DWM hook
+// slid (see StartMenuFrameRecordTai) back at its monitor's left edge, where
+// Windows has it. Windows doesn't move the window while Start keeps opening
+// on the same monitor, so Start would otherwise keep opening where the mod
+// put it.
+void RestoreStartMenuPlacementTai() {
+  StartMenuPlacementTai placement;
+  {
+    std::lock_guard<std::mutex> lock(g_startMenuPlacementMutexTai);
+    placement = g_startMenuPlacementTai;
+    g_startMenuPlacementTai = {};
+  }
+  RECT rect{};
+  MONITORINFO monitorInfo{.cbSize = sizeof(MONITORINFO)};
+  if (!placement.window || !GetWindowRect(placement.window, &rect) ||
+      !EqualRect(&rect, &placement.rect) ||
+      !GetMonitorInfoW(placement.monitor, &monitorInfo) ||
+      rect.left == monitorInfo.rcMonitor.left) {
+    return;
+  }
+  MoveFlyoutWindowTai(placement.window, monitorInfo.rcMonitor.left, rect.top,
+                      rect.right - rect.left, rect.bottom - rect.top);
 }
 // Fork addition: xamlRootIdentity is the COM identity of the taskbar XAML being
 // styled. States are filed by monitor name, but the taskbar behind a name can
@@ -5793,7 +5940,40 @@ if (target == DwmTarget::StartMenu) {
       (g_lastRecordedStartMenuWidth > 0)
           ? static_cast<int>((g_lastRecordedStartMenuWidth * dpiScale) + 0.5f)
           : cx;
-  if (g_settings_startbuttonposition.startMenuOnTheLeft && !g_unloading) {
+  // Fork addition: the redesigned Start menu, whose window spans the monitor
+  // with the panel inside it. See StartMenuFrameRecordTai.
+  int startMenuFrameLeftPx = 0;
+  int startMenuFrameWidthPx = 0;
+  const bool hasStartMenuFrame =
+      windowDpiX == monitorDpiX &&
+      GetStartMenuFrameTai(monitorName, targetRect.right - targetRect.left,
+                           targetRect.bottom - targetRect.top, windowDpiX,
+                           &startMenuFrameLeftPx, &startMenuFrameWidthPx);
+  if (g_settings_startbuttonposition.startMenuOnTheLeft && !g_unloading &&
+      hasStartMenuFrame) {
+    // The panel goes where the Search branch below puts the Search panel. The
+    // window keeps its size, and more than half of it stays on its monitor,
+    // so Windows keeps it laid out for that monitor.
+    g_startMenuWnd = hwnd;
+    int frameLocalX = static_cast<int>(
+        absStartX - (alignFlyoutInner ? flyoutInnerPaddingPx
+                                      : (startMenuFrameWidthPx / 2.0f)));
+    frameLocalX = std::max(
+        0, std::min(frameLocalX,
+                    static_cast<int>(absRootWidth) - startMenuFrameWidthPx));
+    const int halfWindowWidth = cx / 2;
+    const int monitorRight = monitorInfo.rcMonitor.right;
+    x = std::clamp(monitorLeft + frameLocalX - startMenuFrameLeftPx,
+                   monitorLeft - halfWindowWidth + 1,
+                   monitorRight - halfWindowWidth - 1);
+    if (hasTaskbarAlignedY) {
+      y = taskbarAlignedY;
+    }
+    RememberStartMenuPlacementTai(hwnd, RECT{x, y, x + cx, y + cy}, monitor);
+    Wh_Log(L"[StartMenu] panel %d px wide at %d in its window, window to x=%d",
+           startMenuFrameWidthPx, startMenuFrameLeftPx, x);
+  } else if (g_settings_startbuttonposition.startMenuOnTheLeft &&
+             !g_unloading) {
     g_startMenuWnd = hwnd;
     g_startMenuOriginalWidth = cx;
     cx = startMenuWidthPx;
@@ -8818,9 +8998,15 @@ static float GetRasterizationScale(FrameworkElement const& element) {
 }
 using StartDocked__StartSizingFrame_UpdateWindowRegion_WithArgs_t = void(WINAPI*)(void* pThis, winrt::Windows::Foundation::Size param1);
 StartDocked__StartSizingFrame_UpdateWindowRegion_WithArgs_t StartDocked__StartSizingFrame_UpdateWindowRegion_WithArgs_Original;
+// Fork addition: set while the classic Start menu sets its window region, so
+// RecordStartMenuFrameFromRegionTai leaves that region to this hook, which
+// has handled the classic Start menu all along.
+thread_local bool g_inStartDockedUpdateWindowRegionTai = false;
 void WINAPI StartDocked__StartSizingFrame_UpdateWindowRegion_WithArgs_Hook(void* pThis, winrt::Windows::Foundation::Size param1) {
  if (StartDocked__StartSizingFrame_UpdateWindowRegion_WithArgs_Original) {
+    g_inStartDockedUpdateWindowRegionTai = true;
     StartDocked__StartSizingFrame_UpdateWindowRegion_WithArgs_Original(pThis, param1);
+    g_inStartDockedUpdateWindowRegionTai = false;
   }
     Wh_Log(L"Method called: StartDocked__StartSizingFrame_UpdateWindowRegion (Width: %.2f, Height: %.2f)", param1.Width, param1.Height);
   const int measuredStartMenuWidth = static_cast<int>(param1.Width + 0.5f);
@@ -13895,6 +14081,18 @@ bool IsExplorer() {
   }
   return false;
 }
+// Fork addition: see RecordStartMenuFrameFromRegionTai.
+bool IsStartMenuProcessTai() {
+  wchar_t processPath[MAX_PATH];
+  if (GetModuleFileName(NULL, processPath, MAX_PATH)) {
+    const wchar_t* processName = wcsrchr(processPath, L'\\');
+    if (processName &&
+        _wcsicmp(processName + 1, L"StartMenuExperienceHost.exe") == 0) {
+      return true;
+    }
+  }
+  return false;
+}
 using SetWindowPos_t = BOOL(WINAPI*)(HWND hWnd, HWND hWndInsertAfter, int X, int Y, int cx, int cy, UINT uFlags);
 SetWindowPos_t SetWindowPos_Original = nullptr;
 std::wstring GetProcessExeName(DWORD processId) {
@@ -13992,10 +14190,57 @@ BOOL WINAPI SetWindowPos_Hook(HWND hWnd, HWND hWndInsertAfter, int X, int Y, int
   }
   return callOriginal();
 }
+// Fork addition: see StartMenuFrameRecordTai. Runs in the Start menu's
+// process with the region Start is about to give its window. The system owns
+// a region once it is set, so it is read first.
+void RecordStartMenuFrameFromRegionTai(HWND window, HRGN region) {
+  if (!window || !region || g_inStartDockedUpdateWindowRegionTai) {
+    return;
+  }
+  DWORD processId = 0;
+  WCHAR className[64];
+  if (!GetWindowThreadProcessId(window, &processId) ||
+      processId != GetCurrentProcessId() ||
+      !GetClassNameW(window, className, ARRAYSIZE(className)) ||
+      _wcsicmp(className, L"Windows.UI.Core.CoreWindow") != 0) {
+    return;
+  }
+  RECT box{};
+  RECT windowRect{};
+  const int regionType = GetRgnBox(region, &box);
+  if ((regionType != SIMPLEREGION && regionType != COMPLEXREGION) ||
+      !GetWindowRect(window, &windowRect)) {
+    return;
+  }
+  const int windowWidth = windowRect.right - windowRect.left;
+  const int windowHeight = windowRect.bottom - windowRect.top;
+  // Only a panel narrower than its window, as the redesigned Start menu's is.
+  if (windowWidth <= 0 || windowHeight <= 0 || box.left < 0 ||
+      box.right <= box.left || box.right > windowWidth ||
+      box.right - box.left >= windowWidth) {
+    return;
+  }
+  HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+  UINT dpiX = 0;
+  UINT dpiY = 0;
+  if (!monitor ||
+      FAILED(GetDpiForMonitor(monitor, MDT_DEFAULT, &dpiX, &dpiY)) ||
+      dpiX == 0) {
+    return;
+  }
+  StoreStartMenuFrameTai(GetMonitorName(monitor), windowWidth, windowHeight,
+                         dpiX, box.left, box.right);
+}
 // Fork addition: see TaskbarRevealZoneTai.
 using SetWindowRgn_t = decltype(&SetWindowRgn);
 SetWindowRgn_t SetWindowRgn_Original = nullptr;
 int WINAPI SetWindowRgn_Hook(HWND hWnd, HRGN hRgn, BOOL bRedraw) {
+  // Fork addition: in the Start menu's process this hook only records where
+  // Start draws its panel. See StartMenuFrameRecordTai.
+  if (g_PartialMode) {
+    RecordStartMenuFrameFromRegionTai(hWnd, hRgn);
+    return SetWindowRgn_Original(hWnd, hRgn, bRedraw);
+  }
   const bool ownCall = IsOwnTaskbarRegionCallTai(hWnd, hRgn);
   if (!ownCall && !g_unloading) {
     hRgn = FitWindowsTaskbarRegionTai(hWnd, hRgn);
@@ -14098,11 +14343,27 @@ BOOL Wh_ModInit() {
   if (!IsExplorer()) {
     g_PartialMode = true;
     Wh_Log(L"Not explorer.exe; setting g_PartialMode to true");
+    // Fork addition: see RecordStartMenuFrameFromRegionTai.
+    if (moduleUser32 && IsStartMenuProcessTai()) {
+      auto pSetWindowRgn =
+          (SetWindowRgn_t)GetProcAddress(moduleUser32, "SetWindowRgn");
+      if (!pSetWindowRgn ||
+          !WindhawkUtils::SetFunctionHook(pSetWindowRgn, SetWindowRgn_Hook,
+                                          &SetWindowRgn_Original)) {
+        Wh_Log(L"Failed to hook SetWindowRgn");
+      }
+    }
     // StartDocked.dll
     HMODULE moduleStartDocked = GetModuleHandle(L"StartDocked.dll");
     if (moduleStartDocked) {
       WindhawkUtils::SYMBOL_HOOK StartDockedDll_hook[] = {{{LR"(private: void __cdecl StartDocked::StartSizingFrame::UpdateWindowRegion(class Windows::Foundation::Size))"}, &StartDocked__StartSizingFrame_UpdateWindowRegion_WithArgs_Original, StartDocked__StartSizingFrame_UpdateWindowRegion_WithArgs_Hook}};
-      return HookSymbolsTai(moduleStartDocked, StartDockedDll_hook, ARRAYSIZE(StartDockedDll_hook));
+      // Fork addition: not fatal, so the SetWindowRgn hook above stays. The
+      // redesigned Start menu doesn't use this code (see
+      // StartMenuFrameRecordTai).
+      if (!HookSymbolsTai(moduleStartDocked, StartDockedDll_hook,
+                          ARRAYSIZE(StartDockedDll_hook))) {
+        Wh_Log(L"Failed to hook StartDocked.dll");
+      }
     }
     return true;
   }
@@ -14161,6 +14422,8 @@ void Wh_ModBeforeUninit() {
   UninitMinimizeAnimationCorrectionTai();
   Wh_ModBeforeUninitTBIconSize();
   Wh_ModBeforeUninitStartButtonPosition();
+  // Fork addition: see StartMenuFrameRecordTai.
+  RestoreStartMenuPlacementTai();
   RefreshSettings();
   HWND hTaskbarWnd = FindCurrentProcessTaskbarWnd();
   if (hTaskbarWnd && IsWindow(hTaskbarWnd)) {
