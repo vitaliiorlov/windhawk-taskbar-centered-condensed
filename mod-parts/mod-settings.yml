@@ -35,14 +35,14 @@
 
 - TaskItemsAlignment: "island"
   $name: Task item alignment
-  $description: Where the task buttons go inside the floating bar. "island" keeps the buttons packed at the bar's left edge, next to the tray. "center" centres them in the bar, the way Windows 11's "Taskbar alignment: Center" looks, while the tray stays at the bar's right end, so raising TrayTaskGap widens the bar and separates the tray from the buttons without moving them off centre. This mod always follows this setting and does not read Windows' own taskbar alignment. Default is island
+  $description: Centred keeps the task buttons in the middle of the screen, like Windows' own Center alignment. Default is left edge
   $options:
   - island: Buttons at the bar's left edge
-  - center: Buttons centred in the bar
+  - center: Buttons centred on screen
 
 - TaskbarWidth: 0
   $name: Taskbar width
-  $description: Width of the bar's content, in the same units as the other layout settings (the horizontal padding is added around it). 0 keeps the automatic width, where the bar grows with the buttons, the tray and TrayTaskGap. With a width set, the bar keeps that size - the buttons stay at its left edge and the tray at its right end, and TrayTaskGap no longer changes the width. The content always wins: the bar never gets narrower than its buttons plus the tray (they would overlap), even when that is wider than the screen, in which case the island shrinks to fit as it does without a width. A width larger than the screen minus the horizontal padding is capped there, so the bar is never wider than the screen. Default is 0
+  $description: Fixed width of the bar, or 0 to fit its content. Never narrower than the buttons and tray, or wider than the screen. Default is 0
   $type: unsigned int
 
 - IgnoreShowDesktopButton: false
