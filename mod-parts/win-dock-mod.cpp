@@ -3532,6 +3532,49 @@ bool SetVirtualLayoutWidth(FrameworkElement const& element, double width) {
   }
   return changed;
 }
+
+// Fork addition: the island's background is BackgroundFill clipped to the
+// island's rounded rectangle (see CreateTaskbarBackgroundCompositionResourcesTai),
+// and BackgroundFill paints only its own layout box, the virtual layout
+// surface. The island's right end can lie past that surface: with a large
+// TaskbarWidth and the buttons at the bar's left edge, the bar reaches up to
+// half a screen right of the buttons' slot (by the layout's arithmetic a
+// full-width background with very few buttons can too, by less). That part
+// of the bar had no fill, so it looked see-through, while the border, a
+// separate visual, was still drawn. A negative right margin lets the fill run
+// `rightBleed` further without changing the width its parents measure, so
+// nothing else moves; the clip still limits it to the island.
+bool SetBackgroundFillLayoutWidthTai(FrameworkElement const& backgroundFill,
+                                     double layoutWidth,
+                                     double rightBleed) {
+  if (!backgroundFill || !std::isfinite(rightBleed) || rightBleed < 0.0) {
+    return false;
+  }
+
+  bool changed = SetVirtualLayoutWidth(backgroundFill, layoutWidth + rightBleed);
+  try {
+    const bool hasLocalMargin =
+        HasLocalValueTai(backgroundFill, FrameworkElement::MarginProperty());
+    if (rightBleed > 0.0) {
+      Thickness margin = backgroundFill.Margin();
+      if (!hasLocalMargin || std::abs(margin.Right + rightBleed) > 0.01) {
+        margin.Right = -rightBleed;
+        backgroundFill.Margin(margin);
+        changed = true;
+      }
+    } else if (hasLocalMargin) {
+      backgroundFill.ClearValue(FrameworkElement::MarginProperty());
+      changed = true;
+    }
+    if (changed) {
+      backgroundFill.InvalidateMeasure();
+      backgroundFill.InvalidateArrange();
+    }
+  } catch (...) {
+  }
+  return changed;
+}
+
 double CalculateDynamicTaskbarVirtualSurfaceWidth(int visualChildCount,
                                                   double capturedContentWidth,
                                                   double rootWidth,
@@ -3605,7 +3648,12 @@ void ApplyVirtualTaskbarLayoutSurface(FrameworkElement const& xamlRootContent,
   SetVirtualLayoutWidth(taskbarFrameRepeater, virtualWidth);
   SetVirtualLayoutWidth(taskbarBackground, virtualWidth);
   SetVirtualLayoutWidth(backgroundFillParent, virtualWidth);
-  SetVirtualLayoutWidth(backgroundFillChild, virtualWidth);
+  // One screen width of bleed covers every island position; see
+  // SetBackgroundFillLayoutWidthTai. None when unloading, so the stock
+  // taskbar gets its margin back.
+  SetBackgroundFillLayoutWidthTai(
+      backgroundFillChild, virtualWidth,
+      g_unloading ? 0.0 : std::max(0.0, xamlRootContent.ActualWidth()));
 }
 
 void SetTaskbarOverflowButtonSuppressed(FrameworkElement const& overflowButton,
