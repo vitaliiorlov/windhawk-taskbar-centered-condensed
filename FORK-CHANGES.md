@@ -90,18 +90,21 @@ See the [README](README.md) for installing and building.
    Controlled by the `TaskItemsAlignment` setting (`island`, the left edge,
    by default).
 
-9. **`TaskbarWidth` setting: a fixed width for the bar.**
+9. **`TaskbarWidthPercent` setting: the bar as a share of each screen.**
    Upstream sizes the island from its content: the buttons, the tray and
-   `TrayTaskGap`. A width set here pins the bar's width instead, with the
-   tray at its right end. The bar never gets narrower than its buttons and
-   tray, and a width beyond the screen is capped a pixel inside it, so the
-   island isn't shrunk for it at any display scale. The bar's background
-   reaches its right end however wide it is: the background Windows draws
-   stopped at the edge of the surface the mod lays the buttons out on,
-   which a wide bar with its buttons at the left edge reached past, leaving
-   the rest of the bar see-through. Contributed by
-   [Haddy18](https://github.com/Haddy18). Controlled by the `TaskbarWidth`
-   setting (0, the automatic width, by default).
+   `TrayTaskGap`. A percentage set here pins the bar's width to that share
+   of each screen's width instead, with the tray at its right end, so the
+   bar looks alike on screens of different sizes and display scales: 75
+   gives three quarters of every screen. The bar never gets narrower than
+   its buttons and tray, and at 100 it stops a pixel inside the screen's
+   edge, so the island isn't shrunk for it at any display scale. The bar's
+   background reaches its right end however wide it is: the background
+   Windows draws stopped at the edge of the surface the mod lays the
+   buttons out on, which a wide bar with its buttons at the left edge
+   reached past, leaving the rest of the bar see-through. Contributed by
+   [Haddy18](https://github.com/Haddy18), as a width in pixels. Controlled
+   by the `TaskbarWidthPercent` setting (0, the automatic width, by
+   default).
 
 ## Fixed
 

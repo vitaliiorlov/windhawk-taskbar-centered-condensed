@@ -4120,10 +4120,10 @@ void UpdateGlobalSettings() {
   if (taskItemsAlignment) {
     Wh_FreeStringSetting(taskItemsAlignment);
   }
-  // TaskbarWidth pins the bar's width instead of letting the content (buttons,
-  // tray and TrayTaskGap) decide it. 0 keeps the automatic width. See
-  // ApplyStyle.
-  g_settings.userDefinedTaskbarWidth = clamp(getInt(L"TaskbarWidth"), 0, 10000);
+  // TaskbarWidthPercent pins the bar's width, as a share of each screen's
+  // width, instead of letting the content (buttons, tray and TrayTaskGap)
+  // decide it. 0 keeps the automatic width. See ApplyStyle.
+  g_settings.userDefinedTaskbarWidthPercent = clamp(getInt(L"TaskbarWidthPercent"), 0, 100);
   g_settings.userDefinedFlatTaskbarBottomCorners = (getInt(L"FlatTaskbarBottomCorners") != 0);
   g_settings.userDefinedFullWidthTaskbarBackground = (getInt(L"FullWidthTaskbarBackground") != 0) || g_unloading;
   if (g_settings.userDefinedFullWidthTaskbarBackground) g_settings.userDefinedFlatTaskbarBottomCorners = true;
@@ -4273,7 +4273,7 @@ void LogAllSettings() {
   Wh_Log(L"setting %d %s", (int)(g_settings.userDefinedTaskbarBorderThickness * 100.0 / 10.0), L"userDefinedTaskbarBorderThickness (scaled)");
   Wh_Log(L"setting %d %s", g_settings.userDefinedFullWidthTaskbarBackground ? 1 : 0, L"userDefinedFullWidthTaskbarBackground");
   Wh_Log(L"setting %d %s", g_settings.userDefinedCenterTaskItems ? 1 : 0, L"userDefinedCenterTaskItems");
-  Wh_Log(L"setting %d %s", g_settings.userDefinedTaskbarWidth, L"userDefinedTaskbarWidth");
+  Wh_Log(L"setting %d %s", g_settings.userDefinedTaskbarWidthPercent, L"userDefinedTaskbarWidthPercent");
   Wh_Log(L"setting %d %s", g_settings.userDefinedIgnoreShowDesktopButton ? 1 : 0, L"userDefinedIgnoreShowDesktopButton");
   Wh_Log(L"setting %d %s", g_settings.userDefinedStyleTrayArea ? 1 : 0, L"userDefinedStyleTrayArea");
   Wh_Log(L"setting %d %s", g_settings.userDefinedTrayAreaDivider ? 1 : 0, L"userDefinedTrayAreaDivider");
@@ -6373,11 +6373,15 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
     Wh_Log(L"Error: trayFrameWidth <= 1");
     return false;
   }
-  // TaskItemsAlignment and TaskbarWidth together. The bar keeps the floating
-  // island look (rounded, TaskbarOffsetY) and the tray always ends it.
+  // TaskItemsAlignment and TaskbarWidthPercent together. The bar keeps the
+  // floating island look (rounded, TaskbarOffsetY) and the tray always ends it.
   //
-  // TaskbarWidth pins the bar's content width instead of letting the buttons,
-  // the tray and TrayTaskGap decide it. 0 keeps the automatic width. The
+  // TaskbarWidthPercent pins the bar's width, background padding included, to
+  // that share of this taskbar's width, which is its screen's width, instead
+  // of letting the buttons, the tray and TrayTaskGap decide it. rootWidth is
+  // in effective pixels, so the screen's resolution and scale are already in
+  // it: 75 gives three quarters of every screen, however large and however
+  // scaled. 0 keeps the automatic width. The
   // content (buttons plus tray) is the lower bound, even when it is wider than
   // the screen: the island scale then shrinks the bar to fit, as it does
   // without a width. The upper bound leaves the background padding out, so a
@@ -6404,20 +6408,23 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
   const float maximumContentWidth =
       std::max(0.0f, static_cast<float>(rootWidth) - (taskbarBackgroundPadding * 2.0f) -
                          1.0f / rasterizationScale);
+  const int taskbarWidthPercent = g_settings.userDefinedTaskbarWidthPercent;
   const float fixedTaskbarWidth =
-      g_settings.userDefinedTaskbarWidth > 0
-          ? static_cast<float>(g_settings.userDefinedTaskbarWidth)
+      taskbarWidthPercent > 0
+          ? std::max(0.0f, static_cast<float>(rootWidth) *
+                                   static_cast<float>(taskbarWidthPercent) / 100.0f -
+                               (taskbarBackgroundPadding * 2.0f))
           : 0.0f;
   float targetContentWidth = minimumContentWidth;
   if (fixedTaskbarWidth > 0.0f) {
     targetContentWidth = std::max(minimumContentWidth,
                                   std::min(fixedTaskbarWidth, maximumContentWidth));
-    if (state.lastLoggedTaskbarWidthAsked != g_settings.userDefinedTaskbarWidth ||
+    if (state.lastLoggedTaskbarWidthAsked != taskbarWidthPercent ||
         state.lastLoggedTaskbarWidthApplied != targetContentWidth) {
-      Wh_Log(L"[TaskbarWidth] %d -> %.2f (content needs %.2f, screen allows %.2f)",
-             g_settings.userDefinedTaskbarWidth, targetContentWidth,
+      Wh_Log(L"[TaskbarWidth] %d%% of %.2f -> %.2f (content needs %.2f, screen allows %.2f)",
+             taskbarWidthPercent, static_cast<float>(rootWidth), targetContentWidth,
              minimumContentWidth, maximumContentWidth);
-      state.lastLoggedTaskbarWidthAsked = g_settings.userDefinedTaskbarWidth;
+      state.lastLoggedTaskbarWidthAsked = taskbarWidthPercent;
       state.lastLoggedTaskbarWidthApplied = targetContentWidth;
     }
   }

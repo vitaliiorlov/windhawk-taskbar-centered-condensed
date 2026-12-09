@@ -40,9 +40,9 @@
   - island: Buttons at the bar's left edge
   - center: Buttons centred on screen
 
-- TaskbarWidth: 0
-  $name: Taskbar width
-  $description: Fixed width of the bar, or 0 to fit its content. Never narrower than the buttons and tray, or wider than the screen. Default is 0
+- TaskbarWidthPercent: 0
+  $name: Taskbar width (%)
+  $description: Width of the bar as a percentage of each screen's width, or 0 to fit its content. Never narrower than the buttons and tray. Default is 0
   $type: unsigned int
 
 - IgnoreShowDesktopButton: false
