@@ -428,12 +428,14 @@ static HMONITOR GetFlyoutLayoutMonitorTai(HWND flyoutWindow) {
 // keeps its size, so Start's layout is untouched.
 //
 // The region comes after the window is shown, so a record is from an earlier
-// open: the first open in a window of a new width or DPI, and the first after
-// the panel changes size, still show the panel where Windows put it. Records
-// are kept per window width and DPI, not per monitor: the panel's place across
-// the window follows only those, and Windows renames monitors (DISPLAY1 and
-// DISPLAY2 trade names when a screen is turned off and on again), which gave
-// each screen the other's record and an open in the middle.
+// open. Records are kept per window width and DPI, not per monitor: the
+// panel's place across the window follows only those, and Windows renames
+// monitors (DISPLAY1 and DISPLAY2 trade names when a screen is turned off and
+// on again), which gave each screen the other's record and an open in the
+// middle. A window with no record yet is placed by a guess from the last panel
+// stored (see GuessStartMenuFrameTai). So only the very first open, with
+// nothing stored, shows the panel where Windows put it, and the first after
+// the panel changes size is placed for its old size.
 struct StartMenuFrameRecordTai {
   int32_t version;
   int32_t windowWidth;
@@ -444,12 +446,15 @@ struct StartMenuFrameRecordTai {
   int32_t frameRight;
 };
 constexpr int32_t kStartMenuFrameRecordVersionTai = 1;
+// The last panel stored, for a window of any width and DPI.
+constexpr wchar_t kLastStartMenuFrameValueNameTai[] = L"startMenuFrame_last";
 static std::wstring GetStartMenuFrameValueNameTai(int windowWidth, UINT dpi) {
   return L"startMenuFrame_" + std::to_wstring(windowWidth) + L"px_" +
          std::to_wstring(dpi) + L"dpi";
 }
 // In the Start menu's process: stores where the panel is in a window of this
-// width and DPI, unless that is already stored. The monitor is only logged.
+// width and DPI, unless that is already stored, and keeps it as the last panel
+// stored. The monitor is only logged.
 void StoreStartMenuFrameTai(const std::wstring& monitorName,
                             int windowWidth,
                             int windowHeight,
@@ -462,18 +467,29 @@ void StoreStartMenuFrameTai(const std::wstring& monitorName,
   const std::wstring valueName =
       GetStartMenuFrameValueNameTai(windowWidth, dpi);
   StartMenuFrameRecordTai stored{};
-  if (Wh_GetBinaryValue(valueName.c_str(), &stored, sizeof(stored)) ==
-          sizeof(stored) &&
-      stored.version == record.version &&
-      stored.windowWidth == record.windowWidth && stored.dpi == record.dpi &&
-      stored.frameLeft == record.frameLeft &&
-      stored.frameRight == record.frameRight) {
-    return;
+  bool storedNow = false;
+  if (Wh_GetBinaryValue(valueName.c_str(), &stored, sizeof(stored)) !=
+          sizeof(stored) ||
+      stored.version != record.version ||
+      stored.windowWidth != record.windowWidth || stored.dpi != record.dpi ||
+      stored.frameLeft != record.frameLeft ||
+      stored.frameRight != record.frameRight) {
+    if (Wh_SetBinaryValue(valueName.c_str(), &record, sizeof(record))) {
+      storedNow = true;
+      Wh_Log(L"[StartMenu] %s: panel at %d-%d in a %dx%d window, DPI %u",
+             monitorName.c_str(), frameLeft, frameRight, windowWidth,
+             windowHeight, dpi);
+    }
   }
-  if (Wh_SetBinaryValue(valueName.c_str(), &record, sizeof(record))) {
-    Wh_Log(L"[StartMenu] %s: panel at %d-%d in a %dx%d window, DPI %u",
-           monitorName.c_str(), frameLeft, frameRight, windowWidth,
-           windowHeight, dpi);
+  // Also written when it's missing, so a panel stored before it was kept
+  // becomes the last one.
+  StartMenuFrameRecordTai last{};
+  if (storedNow ||
+      Wh_GetBinaryValue(kLastStartMenuFrameValueNameTai, &last,
+                        sizeof(last)) != sizeof(last) ||
+      last.version != kStartMenuFrameRecordVersionTai) {
+    Wh_SetBinaryValue(kLastStartMenuFrameValueNameTai, &record,
+                      sizeof(record));
   }
 }
 // In Explorer: the stored panel for a window of this width and DPI, if there
@@ -496,6 +512,49 @@ bool GetStartMenuFrameTai(int windowWidth,
   }
   *frameLeft = record.frameLeft;
   *frameWidth = record.frameRight - record.frameLeft;
+  return true;
+}
+// In Explorer, for a window as wide as its monitor with no record: where the
+// panel is likely to be, from the last panel stored. The panel keeps its size
+// in effective pixels (it was the same on screens 1707 and 2560 effective
+// pixels wide) and its place: in the middle of the window, or as far from the
+// nearer edge, as with Windows' taskbar alignment set to Left. Where Start
+// draws it at another size, that one open is a little off.
+bool GuessStartMenuFrameTai(int windowWidth,
+                            UINT dpi,
+                            int* frameLeft,
+                            int* frameWidth) {
+  StartMenuFrameRecordTai last{};
+  if (windowWidth <= 0 || dpi == 0 ||
+      Wh_GetBinaryValue(kLastStartMenuFrameValueNameTai, &last,
+                        sizeof(last)) != sizeof(last) ||
+      last.version != kStartMenuFrameRecordVersionTai || last.dpi <= 0 ||
+      last.frameLeft < 0 || last.frameRight <= last.frameLeft ||
+      last.frameRight > last.windowWidth) {
+    return false;
+  }
+  const int width = MulDiv(last.frameRight - last.frameLeft,
+                           static_cast<int>(dpi), last.dpi);
+  const int leftGap = last.frameLeft;
+  const int rightGap = last.windowWidth - last.frameRight;
+  int left = 0;
+  if (leftGap - rightGap >= -3 && leftGap - rightGap <= 3) {
+    left = (windowWidth - width) / 2;
+  } else if (leftGap < rightGap) {
+    left = MulDiv(leftGap, static_cast<int>(dpi), last.dpi);
+  } else {
+    left = windowWidth - width -
+           MulDiv(rightGap, static_cast<int>(dpi), last.dpi);
+  }
+  if (width <= 0 || left < 0 || left + width > windowWidth) {
+    return false;
+  }
+  Wh_Log(L"[StartMenu] guessed the panel at %d-%d in a %d px window at DPI %u, "
+         L"from %d-%d in a %d px window at DPI %d",
+         left, left + width, windowWidth, dpi, last.frameLeft, last.frameRight,
+         last.windowWidth, last.dpi);
+  *frameLeft = left;
+  *frameWidth = width;
   return true;
 }
 // Fork addition: the Start menu window as the DWM hook last slid it (see
