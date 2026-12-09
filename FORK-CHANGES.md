@@ -352,11 +352,11 @@ See the [README](README.md) for installing and building.
     where Start draws its panel, and Explorer slides the whole window so the
     panel opens where Search does. The window keeps its size, so Start
     doesn't lay itself out again. Start shows where the panel is only after
-    it opens, so the first open on a screen of a new width or display scale,
-    and the first after the panel changes size, still opens in the middle.
-    The place is remembered per screen width and scale, not per screen, as
-    Windows renames screens when one is turned off and on again. The classic
-    Start menu is placed as before.
+    it opens, so the first open on a screen of a new width or display scale
+    still opens in the middle, and the first after the panel changes size is
+    placed for its old size. The place is remembered per screen width and
+    scale, not per screen, as Windows renames screens when one is turned off
+    and on again. The classic Start menu is placed as before.
 
 29. **The taskbar's blur no longer stays flat grey after Task View's
     previews close.** With the main taskbar auto-hidden, closing the
