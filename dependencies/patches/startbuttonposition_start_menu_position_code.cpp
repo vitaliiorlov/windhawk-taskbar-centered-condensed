@@ -31,8 +31,8 @@ if (target == DwmTarget::StartMenu) {
   const bool hasStartMenuFrame =
       windowDpiX == monitorDpiX &&
       GetStartMenuFrameTai(monitorName, targetRect.right - targetRect.left,
-                           targetRect.bottom - targetRect.top, windowDpiX,
-                           &startMenuFrameLeftPx, &startMenuFrameWidthPx);
+                           windowDpiX, &startMenuFrameLeftPx,
+                           &startMenuFrameWidthPx);
   if (g_settings_startbuttonposition.startMenuOnTheLeft && !g_unloading &&
       hasStartMenuFrame) {
     // The panel goes where the Search branch below puts the Search panel. The
@@ -58,6 +58,17 @@ if (target == DwmTarget::StartMenu) {
            startMenuFrameWidthPx, startMenuFrameLeftPx, x);
   } else if (g_settings_startbuttonposition.startMenuOnTheLeft &&
              !g_unloading) {
+    // Fork addition: a window as wide as its monitor is the redesigned Start
+    // menu with no panel stored for it yet, which opens where Windows puts
+    // it. Logged, so such an open can be told from other causes.
+    if (targetRect.right - targetRect.left >=
+        monitorInfo.rcMonitor.right - monitorInfo.rcMonitor.left) {
+      Wh_Log(L"[StartMenu] no panel stored for a %dx%d window at DPI %u "
+             L"(monitor DPI %u) on %s",
+             static_cast<int>(targetRect.right - targetRect.left),
+             static_cast<int>(targetRect.bottom - targetRect.top), windowDpiX,
+             monitorDpiX, monitorName.c_str());
+    }
     g_startMenuWnd = hwnd;
     g_startMenuOriginalWidth = cx;
     cx = startMenuWidthPx;
