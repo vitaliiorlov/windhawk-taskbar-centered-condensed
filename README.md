@@ -131,7 +131,7 @@ modify the source files in the `mod-parts` directory.
 | `TaskbarBackgroundHorizontalPadding` | Taskbar background horizontal padding | Set the horizontal padding on both sides of the taskbar background. Default is 2 | Non-negative integer |
 | `FullWidthTaskbarBackground` | Full-width taskbar background | When enabled, the taskbar background fills the entire width of the screen, similar to the default Windows behavior. Default is off | Boolean (true/false) |
 | `TaskItemsAlignment` | Task item alignment | Centred keeps the task buttons in the middle of the screen, like Windows' own Center alignment. Default is left edge |  |
-| `TaskbarWidth` | Taskbar width | Fixed width of the bar, or 0 to fit its content. Never narrower than the buttons and tray, or wider than the screen. Default is 0 | Non-negative integer |
+| `TaskbarWidthPercent` | Taskbar width (%) | Width of the bar as a percentage of each screen's width, or 0 to fit its content. Never narrower than the buttons and tray. Default is 0 | Non-negative integer |
 | `IgnoreShowDesktopButton` | Ignore "Show Desktop" button | When enabled, the "Show Desktop" button is ignored in width calculations. Default is off | Boolean (true/false) |
 | `TaskbarCornerRadius` | Taskbar corner radius | Controls how rounded the taskbar corners appear. Default is 22 | Non-negative integer |
 | `TaskButtonCornerRadius` | Task button corner radius | Controls how rounded the corners of individual task buttons are. Default is 18 | Non-negative integer |

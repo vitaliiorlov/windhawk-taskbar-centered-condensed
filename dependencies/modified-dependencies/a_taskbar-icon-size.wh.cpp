@@ -146,7 +146,7 @@ struct ModSettings {
   double userDefinedTaskbarBorderThickness;
   bool userDefinedFullWidthTaskbarBackground;
   bool userDefinedCenterTaskItems;
-  int userDefinedTaskbarWidth;
+  int userDefinedTaskbarWidthPercent;
   bool userDefinedIgnoreShowDesktopButton;
   bool userDefinedStyleTrayArea;
   bool userDefinedTrayAreaDivider;
@@ -460,8 +460,7 @@ void StoreStartMenuFrameTai(const std::wstring& monitorName,
   if (Wh_GetBinaryValue(valueName.c_str(), &stored, sizeof(stored)) ==
           sizeof(stored) &&
       stored.version == record.version &&
-      stored.windowWidth == record.windowWidth &&
-      stored.windowHeight == record.windowHeight && stored.dpi == record.dpi &&
+      stored.windowWidth == record.windowWidth && stored.dpi == record.dpi &&
       stored.frameLeft == record.frameLeft &&
       stored.frameRight == record.frameRight) {
     return;
@@ -472,11 +471,13 @@ void StoreStartMenuFrameTai(const std::wstring& monitorName,
            windowHeight, dpi);
   }
 }
-// In Explorer: the stored panel, if it was stored for a window of this size
-// and DPI on this monitor.
+// In Explorer: the stored panel, if it was stored for a window of this width
+// and DPI on this monitor. The window's height is left out: the panel's place
+// across the window follows its width, and the height can differ from one
+// open to the next, which made every change of height an open where Windows
+// put the panel, as one record is kept per monitor.
 bool GetStartMenuFrameTai(const std::wstring& monitorName,
                           int windowWidth,
-                          int windowHeight,
                           UINT dpi,
                           int* frameLeft,
                           int* frameWidth) {
@@ -485,7 +486,6 @@ bool GetStartMenuFrameTai(const std::wstring& monitorName,
                         &record, sizeof(record)) != sizeof(record) ||
       record.version != kStartMenuFrameRecordVersionTai ||
       record.windowWidth != windowWidth ||
-      record.windowHeight != windowHeight ||
       record.dpi != static_cast<int32_t>(dpi) || record.frameLeft < 0 ||
       record.frameRight <= record.frameLeft ||
       record.frameRight > windowWidth) {
