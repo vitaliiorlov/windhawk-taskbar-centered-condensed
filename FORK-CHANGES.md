@@ -356,6 +356,16 @@ See the [README](README.md) for installing and building.
     panel changes size, still opens in the middle. The classic Start menu is
     placed as before.
 
+29. **The taskbar's blur no longer stays flat grey after Task View's
+    previews close.** With the main taskbar auto-hidden, closing the
+    desktop previews that open from Task View on a second monitor could
+    leave that monitor's taskbar a flat grey until something redrew the
+    screen, such as the main taskbar coming back or a screenshot. Windows
+    gave the blur black instead of the desktop behind the taskbar, and the
+    grey is the blur's colour for black. When one of Explorer's own popups
+    closes, the fork now rebuilds each taskbar's blur three times over the
+    next second, so it picks up the desktop again.
+
 Everything else — the island auto-scaling, the WindhawkBlur engine, the
 Y-above-taskbar clamp and Notification-Center detection — is upstream's
 code, used as-is. Earlier versions of this fork carried their own
