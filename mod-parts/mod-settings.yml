@@ -186,6 +186,11 @@
   $description: When enabled, the Notification Center is moved to align with taskbar size and location. Default is on.
   $type: bool
 
+- MoveFlyoutToasts: true
+  $name: Move notification toasts with Taskbar
+  $description: When enabled, the notification banners Windows pops up in the bottom-right corner are moved so that they hang off the right end of the taskbar instead of the screen corner, keeping Windows' own margins. Default is on.
+  $type: bool
+
 - AlignFlyoutInner: true
   $name: Align flyout windows to the inside of the taskbar
   $description: When enabled, the flyout windows will be aligned within the bounds of the taskbar. When off, they will be 50% inside the taskbar bounds. Default is on.

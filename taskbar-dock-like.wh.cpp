@@ -2,7 +2,7 @@
 // @id              taskbar-dock-like-vo
 // @name            TAI (taskbar as island) for Windows 11 - vo fork
 // @description     Centers and floats the taskbar as an animated dock. Fork changes are linked under Details.
-// @version         1.5.292-vo
+// @version         1.5.296-vo
 // @author          vitaliiorlov (fork of DarkionAvey)
 // @github          https://github.com/vitaliiorlov/windhawk-taskbar-centered-condensed
 // @include         explorer.exe
@@ -284,6 +284,9 @@ modify the source files in the `mod-parts` directory.
 - MoveFlyoutNotificationCenter: true
   $name: Move Notification Center with Taskbar
   $description: When enabled, the Notification Center is moved to align with taskbar size and location. Default is on.
+- MoveFlyoutToasts: true
+  $name: Move notification toasts with Taskbar
+  $description: When enabled, the notification banners Windows pops up in the bottom-right corner are moved so that they hang off the right end of the taskbar instead of the screen corner, keeping Windows' own margins. Default is on.
 - AlignFlyoutInner: true
   $name: Align flyout windows to the inside of the taskbar
   $description: When enabled, the flyout windows will be aligned within the bounds of the taskbar. When off, they will be 50% inside the taskbar bounds. Default is on.
@@ -7457,6 +7460,47 @@ void ClearWindhawkBlurFromBackgroundFill(FrameworkElement const& backgroundFillC
     Wh_Log(L"WindhawkBlur cleanup failed: %08X", winrt::to_hresult());
   }
 }
+// Fork compatibility: the previous fork, with CustomizeTaskbarBackground
+// off, cleared Windows' taskbar fill at logon, so the bar came up see-through
+// with only the buttons and tray over the desktop. Keep that look when the
+// setting is off, while remembering the stock fill so turning the mod off
+// puts it back. Called on every style pass; clearing again is a no-op.
+bool ClearTaskbarFillForTransparencyTai(
+    FrameworkElement const& backgroundFillChild) {
+  if (!backgroundFillChild) return false;
+  auto rectangle =
+      backgroundFillChild.try_as<winrt::Windows::UI::Xaml::Shapes::Rectangle>();
+  if (!rectangle) {
+    return false;
+  }
+  try {
+    auto* original = FindBackgroundFillOriginalTai(rectangle);
+    if (!original) {
+      if (!RememberBackgroundFillOriginalTai(rectangle)) return false;
+      original = FindBackgroundFillOriginalTai(rectangle);
+    }
+    if (original) {
+      original->restored = false;
+    }
+    auto oldFill = rectangle.Fill();
+    rectangle.Fill(Media::Brush{nullptr});
+    rectangle.ClearValue(winrt::Windows::UI::Xaml::Shapes::Shape::FillProperty());
+    rectangle.ClearValue(UIElement::OpacityProperty());
+    if (auto* stored = FindBackgroundFillOriginalTai(rectangle)) {
+      stored->modFillIdentity = ObjectIdentityTai(rectangle.ReadLocalValue(
+          winrt::Windows::UI::Xaml::Shapes::Shape::FillProperty()));
+    }
+    oldFill = nullptr;
+    return true;
+  } catch (winrt::hresult_error const& ex) {
+    Wh_Log(L"Taskbar transparency cleanup failed %08X: %s", ex.code(),
+           ex.message().c_str());
+  } catch (...) {
+    Wh_Log(L"Taskbar transparency cleanup failed: %08X", winrt::to_hresult());
+  }
+  return false;
+}
+
 // Fork addition: on unload, after the last style pass, puts back the fill of
 // any taskbar that pass didn't reach (see BackgroundFillOriginalTai) and
 // releases the saved values while still on the taskbar thread.
@@ -13553,12 +13597,17 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
   // `center`: move the bar right by half the tray's width, but keep its right
   // end one physical pixel inside the background padding, so pixel snapping
   // never puts it past the screen edge (which would shrink the island). No
-  // move when the content is wider than the screen.
-  const float centerShift = centerTaskItems
-      ? std::clamp(static_cast<float>(trayFrameWidth) / 2.0f, 0.0f,
-                   std::max(0.0f, centeredContentLeft - taskbarBackgroundPadding -
-                                      1.0f / rasterizationScale))
-      : 0.0f;
+  // move when the content is wider than the screen. With a fixed width
+  // (TaskbarWidthPercent set) keep the bar centred on the screen instead, as
+  // the previous fork's `system` alignment did, so the bar stays centred
+  // while the buttons stay on the screen's centre.
+  const float centerShift =
+      centerTaskItems && fixedTaskbarWidth <= 0.0f
+          ? std::clamp(static_cast<float>(trayFrameWidth) / 2.0f, 0.0f,
+                       std::max(0.0f, centeredContentLeft -
+                                           taskbarBackgroundPadding -
+                                           1.0f / rasterizationScale))
+          : 0.0f;
   const float targetContentLeft = snapPx(centeredContentLeft + centerShift);
   // `center`: the buttons on the screen's centre, kept between the bar's left
   // edge and the tray. With the bar moved by half the tray this leaves equal
@@ -13788,9 +13837,31 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
           g_settings.userDefinedTaskbarCornerRadius * targetTaskbarIslandScale;
       const bool regionCornerChanged =
           std::abs(state.lastRegionCorner - regionCorner) > 0.5f;
+      // Fork compatibility: with no custom background drawn, end the
+      // clickable window region at the right edge of the tray content, where
+      // the Show Desktop button ends, instead of at the background padding
+      // plus the clip's one-pixel margin.
+      float regionWidth =
+          scaledBackgroundRightScreen - scaledBackgroundLeftScreen;
+      if (!g_settings.userDefinedCustomizeTaskbarBackground) {
+        const float scale =
+            rasterizationScale > 0.0f ? rasterizationScale : 1.0f;
+        const float scaledContentRight =
+            scaledBackgroundRightScreen -
+            static_cast<float>(
+                g_settings.userDefinedTaskbarBackgroundHorizontalPadding) *
+                targetTaskbarIslandScale;
+        const float regionRightPx =
+            std::ceil(scaledContentRight * scale);
+        const float desiredVisibleRight = (regionRightPx - 1.0f) / scale;
+        const float alignedWidth =
+            desiredVisibleRight - scaledBackgroundLeftScreen;
+        if (alignedWidth > 1.0f) {
+          regionWidth = alignedWidth;
+        }
+      }
       if (UpdateTaskbarWindowRegion(
-              taskbarWindow, scaledBackgroundLeftScreen,
-              scaledBackgroundRightScreen - scaledBackgroundLeftScreen,
+              taskbarWindow, scaledBackgroundLeftScreen, regionWidth,
               regionCorner, rasterizationScale, regionCornerChanged,
               &state.lastRegionBox)) {
         state.lastRegionCorner = regionCorner;
@@ -14142,6 +14213,11 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
             winrt::Windows::UI::Composition::Visual{nullptr});
     ResetBackgroundVisualCache(state);
     state.hasCustomTaskbarBackgroundVisuals = false;
+  } else if (!g_unloading) {
+    // Fork compatibility: with the background customization off, keep the
+    // taskbar see-through like the previous fork did (see
+    // ClearTaskbarFillForTransparencyTai).
+    ClearTaskbarFillForTransparencyTai(backgroundFillChild);
   }
   // borders and corners
   if (shouldApplyCustomTaskbarBackground) {
@@ -14444,10 +14520,15 @@ BOOL WINAPI SetWindowPos_Hook(HWND hWnd, HWND hWndInsertAfter, int X, int Y, int
   const bool isInputSwitch =
       _wcsicmp(className, L"Shell_InputSwitchTopLevelWindow") == 0;
   const bool isControlCenter = _wcsicmp(className, L"ControlCenterWindow") == 0;
+  // ShellExperienceHost's XAML host window: the notification toasts and the
+  // clock flyout. Which of the two it is, is decided below.
+  const bool isShellExperienceWindow =
+      _wcsicmp(className, L"Windows.UI.Core.CoreWindow") == 0;
   const bool isTaskbar = _wcsicmp(className, L"Shell_TrayWnd") == 0 ||
                          _wcsicmp(className, L"Shell_SecondaryTrayWnd") == 0;
   DWORD processId = 0;
-  if ((!isInputSwitch && !isControlCenter && !isTaskbar) ||
+  if ((!isInputSwitch && !isControlCenter && !isShellExperienceWindow &&
+       !isTaskbar) ||
       !GetWindowThreadProcessId(hWnd, &processId)) {
     return callOriginal();
   }
@@ -14492,6 +14573,66 @@ BOOL WINAPI SetWindowPos_Hook(HWND hWnd, HWND hWndInsertAfter, int X, int Y, int
       Wh_Log(L"[SetWindowPos] New X %d", X);
     } else {
       Wh_Log(L"[SetWindowPos] No reference state for monitor %s", monitorName.c_str());
+    }
+  }
+  // Fork addition: the notification toasts are the ShellExperienceHost
+  // CoreWindow Windows right-aligns to the work area, which the island leaves
+  // empty - they hung out over the strip beside the bar. They are recognised
+  // by geometry (narrow, and still against the work area's right edge) and not
+  // by their localized title, and are moved the distance the tray is inset
+  // from the monitor edge, so Windows' own margins are kept but the banner
+  // hangs off the bar's right end.
+  if (isShellExperienceWindow &&
+      Wh_GetIntSetting(L"MoveFlyoutToasts") != 0 &&
+      _wcsicmp(GetProcessExeName(processId).c_str(),
+               L"ShellExperienceHost.exe") == 0) {
+    HMONITOR monitor = MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO monitorInfo{.cbSize = sizeof(MONITORINFO)};
+    RECT windowRect{};
+    if (monitor && GetMonitorInfoW(monitor, &monitorInfo) &&
+        GetWindowRect(hWnd, &windowRect)) {
+      const int windowWidth = (uFlags & SWP_NOSIZE) || cx == 0
+                                  ? windowRect.right - windowRect.left
+                                  : cx;
+      const int windowX = (uFlags & SWP_NOMOVE) ? windowRect.left : X;
+      const int rightMargin =
+          monitorInfo.rcWork.right - (windowX + windowWidth);
+      auto monitorName = GetMonitorName(monitor);
+      int lastRecordedTrayRightMostEdgeForMonitor =
+          monitorName.empty()
+              ? -1
+              : Wh_GetIntValue((L"lastRightMostEdgeTray_" + monitorName).c_str(), -1);
+      UINT monitorDpiX = 96;
+      UINT monitorDpiY = 96;
+      if (FAILED(GetDpiForMonitor(monitor, MDT_DEFAULT, &monitorDpiX,
+                                 &monitorDpiY)) ||
+          monitorDpiX == 0) {
+        monitorDpiX = 96;
+        monitorDpiY = 96;
+      }
+      const float dpiScale = static_cast<float>(monitorDpiX) / 96.0f;
+      const int trayRightOnScreen =
+          lastRecordedTrayRightMostEdgeForMonitor > 0
+              ? monitorInfo.rcMonitor.left +
+                    static_cast<int>(lastRecordedTrayRightMostEdgeForMonitor *
+                                     dpiScale)
+              : monitorInfo.rcMonitor.right;
+      const int monitorWidth =
+          monitorInfo.rcMonitor.right - monitorInfo.rcMonitor.left;
+      const bool isToast =
+          windowWidth > 0 &&
+          windowWidth <= std::max(800, monitorWidth / 3) &&
+          rightMargin >= -16 && rightMargin <= 128 &&
+          windowX + windowWidth > trayRightOnScreen;
+      if (isToast && lastRecordedTrayRightMostEdgeForMonitor > 0) {
+        const int newX = trayRightOnScreen - rightMargin - windowWidth;
+        if (newX < windowX) {
+          Wh_Log(L"[Toast] %s: X %d -> %d (cx=%d margin=%d)",
+                 monitorName.c_str(), windowX, newX, windowWidth, rightMargin);
+          X = newX;
+          uFlags &= ~SWP_NOMOVE;
+        }
+      }
     }
   }
   // Fork addition: see TaskbarRevealZoneTai.
