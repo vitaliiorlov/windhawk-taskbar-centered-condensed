@@ -842,6 +842,47 @@ void ClearWindhawkBlurFromBackgroundFill(FrameworkElement const& backgroundFillC
   }
 }
 
+// Fork compatibility: the previous fork, with CustomizeTaskbarBackground
+// off, cleared Windows' taskbar fill at logon, so the bar came up see-through
+// with only the buttons and tray over the desktop. Keep that look when the
+// setting is off, while remembering the stock fill so turning the mod off
+// puts it back. Called on every style pass; clearing again is a no-op.
+bool ClearTaskbarFillForTransparencyTai(
+    FrameworkElement const& backgroundFillChild) {
+  if (!backgroundFillChild) return false;
+  auto rectangle =
+      backgroundFillChild.try_as<winrt::Windows::UI::Xaml::Shapes::Rectangle>();
+  if (!rectangle) {
+    return false;
+  }
+  try {
+    auto* original = FindBackgroundFillOriginalTai(rectangle);
+    if (!original) {
+      if (!RememberBackgroundFillOriginalTai(rectangle)) return false;
+      original = FindBackgroundFillOriginalTai(rectangle);
+    }
+    if (original) {
+      original->restored = false;
+    }
+    auto oldFill = rectangle.Fill();
+    rectangle.Fill(Media::Brush{nullptr});
+    rectangle.ClearValue(winrt::Windows::UI::Xaml::Shapes::Shape::FillProperty());
+    rectangle.ClearValue(UIElement::OpacityProperty());
+    if (auto* stored = FindBackgroundFillOriginalTai(rectangle)) {
+      stored->modFillIdentity = ObjectIdentityTai(rectangle.ReadLocalValue(
+          winrt::Windows::UI::Xaml::Shapes::Shape::FillProperty()));
+    }
+    oldFill = nullptr;
+    return true;
+  } catch (winrt::hresult_error const& ex) {
+    Wh_Log(L"Taskbar transparency cleanup failed %08X: %s", ex.code(),
+           ex.message().c_str());
+  } catch (...) {
+    Wh_Log(L"Taskbar transparency cleanup failed: %08X", winrt::to_hresult());
+  }
+  return false;
+}
+
 // Fork addition: on unload, after the last style pass, puts back the fill of
 // any taskbar that pass didn't reach (see BackgroundFillOriginalTai) and
 // releases the saved values while still on the taskbar thread.

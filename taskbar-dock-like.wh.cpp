@@ -2,7 +2,7 @@
 // @id              taskbar-dock-like-vo
 // @name            TAI (taskbar as island) for Windows 11 - vo fork
 // @description     Centers and floats the taskbar as an animated dock. Fork changes are linked under Details.
-// @version         1.5.292-vo
+// @version         1.5.294-vo
 // @author          vitaliiorlov (fork of DarkionAvey)
 // @github          https://github.com/vitaliiorlov/windhawk-taskbar-centered-condensed
 // @include         explorer.exe
@@ -7457,6 +7457,47 @@ void ClearWindhawkBlurFromBackgroundFill(FrameworkElement const& backgroundFillC
     Wh_Log(L"WindhawkBlur cleanup failed: %08X", winrt::to_hresult());
   }
 }
+// Fork compatibility: the previous fork, with CustomizeTaskbarBackground
+// off, cleared Windows' taskbar fill at logon, so the bar came up see-through
+// with only the buttons and tray over the desktop. Keep that look when the
+// setting is off, while remembering the stock fill so turning the mod off
+// puts it back. Called on every style pass; clearing again is a no-op.
+bool ClearTaskbarFillForTransparencyTai(
+    FrameworkElement const& backgroundFillChild) {
+  if (!backgroundFillChild) return false;
+  auto rectangle =
+      backgroundFillChild.try_as<winrt::Windows::UI::Xaml::Shapes::Rectangle>();
+  if (!rectangle) {
+    return false;
+  }
+  try {
+    auto* original = FindBackgroundFillOriginalTai(rectangle);
+    if (!original) {
+      if (!RememberBackgroundFillOriginalTai(rectangle)) return false;
+      original = FindBackgroundFillOriginalTai(rectangle);
+    }
+    if (original) {
+      original->restored = false;
+    }
+    auto oldFill = rectangle.Fill();
+    rectangle.Fill(Media::Brush{nullptr});
+    rectangle.ClearValue(winrt::Windows::UI::Xaml::Shapes::Shape::FillProperty());
+    rectangle.ClearValue(UIElement::OpacityProperty());
+    if (auto* stored = FindBackgroundFillOriginalTai(rectangle)) {
+      stored->modFillIdentity = ObjectIdentityTai(rectangle.ReadLocalValue(
+          winrt::Windows::UI::Xaml::Shapes::Shape::FillProperty()));
+    }
+    oldFill = nullptr;
+    return true;
+  } catch (winrt::hresult_error const& ex) {
+    Wh_Log(L"Taskbar transparency cleanup failed %08X: %s", ex.code(),
+           ex.message().c_str());
+  } catch (...) {
+    Wh_Log(L"Taskbar transparency cleanup failed: %08X", winrt::to_hresult());
+  }
+  return false;
+}
+
 // Fork addition: on unload, after the last style pass, puts back the fill of
 // any taskbar that pass didn't reach (see BackgroundFillOriginalTai) and
 // releases the saved values while still on the taskbar thread.
@@ -13553,12 +13594,17 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
   // `center`: move the bar right by half the tray's width, but keep its right
   // end one physical pixel inside the background padding, so pixel snapping
   // never puts it past the screen edge (which would shrink the island). No
-  // move when the content is wider than the screen.
-  const float centerShift = centerTaskItems
-      ? std::clamp(static_cast<float>(trayFrameWidth) / 2.0f, 0.0f,
-                   std::max(0.0f, centeredContentLeft - taskbarBackgroundPadding -
-                                      1.0f / rasterizationScale))
-      : 0.0f;
+  // move when the content is wider than the screen. With a fixed width
+  // (TaskbarWidthPercent set) keep the bar centred on the screen instead, as
+  // the previous fork's `system` alignment did, so the bar stays centred
+  // while the buttons stay on the screen's centre.
+  const float centerShift =
+      centerTaskItems && fixedTaskbarWidth <= 0.0f
+          ? std::clamp(static_cast<float>(trayFrameWidth) / 2.0f, 0.0f,
+                       std::max(0.0f, centeredContentLeft -
+                                           taskbarBackgroundPadding -
+                                           1.0f / rasterizationScale))
+          : 0.0f;
   const float targetContentLeft = snapPx(centeredContentLeft + centerShift);
   // `center`: the buttons on the screen's centre, kept between the bar's left
   // edge and the tray. With the bar moved by half the tray this leaves equal
@@ -14142,6 +14188,11 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
             winrt::Windows::UI::Composition::Visual{nullptr});
     ResetBackgroundVisualCache(state);
     state.hasCustomTaskbarBackgroundVisuals = false;
+  } else if (!g_unloading) {
+    // Fork compatibility: with the background customization off, keep the
+    // taskbar see-through like the previous fork did (see
+    // ClearTaskbarFillForTransparencyTai).
+    ClearTaskbarFillForTransparencyTai(backgroundFillChild);
   }
   // borders and corners
   if (shouldApplyCustomTaskbarBackground) {

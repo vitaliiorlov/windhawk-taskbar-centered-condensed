@@ -6440,12 +6440,17 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
   // `center`: move the bar right by half the tray's width, but keep its right
   // end one physical pixel inside the background padding, so pixel snapping
   // never puts it past the screen edge (which would shrink the island). No
-  // move when the content is wider than the screen.
-  const float centerShift = centerTaskItems
-      ? std::clamp(static_cast<float>(trayFrameWidth) / 2.0f, 0.0f,
-                   std::max(0.0f, centeredContentLeft - taskbarBackgroundPadding -
-                                      1.0f / rasterizationScale))
-      : 0.0f;
+  // move when the content is wider than the screen. With a fixed width
+  // (TaskbarWidthPercent set) keep the bar centred on the screen instead, as
+  // the previous fork's `system` alignment did, so the bar stays centred
+  // while the buttons stay on the screen's centre.
+  const float centerShift =
+      centerTaskItems && fixedTaskbarWidth <= 0.0f
+          ? std::clamp(static_cast<float>(trayFrameWidth) / 2.0f, 0.0f,
+                       std::max(0.0f, centeredContentLeft -
+                                           taskbarBackgroundPadding -
+                                           1.0f / rasterizationScale))
+          : 0.0f;
   const float targetContentLeft = snapPx(centeredContentLeft + centerShift);
   // `center`: the buttons on the screen's centre, kept between the bar's left
   // edge and the tray. With the bar moved by half the tray this leaves equal
@@ -7029,6 +7034,11 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
             winrt::Windows::UI::Composition::Visual{nullptr});
     ResetBackgroundVisualCache(state);
     state.hasCustomTaskbarBackgroundVisuals = false;
+  } else if (!g_unloading) {
+    // Fork compatibility: with the background customization off, keep the
+    // taskbar see-through like the previous fork did (see
+    // ClearTaskbarFillForTransparencyTai).
+    ClearTaskbarFillForTransparencyTai(backgroundFillChild);
   }
   // borders and corners
   if (shouldApplyCustomTaskbarBackground) {
