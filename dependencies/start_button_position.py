@@ -31,13 +31,13 @@ class StartButtonPosition(URLProcessor):
                 "bool InitializeDebounce();\n"
                 "DispatcherTimer debounceTimer{nullptr};\n\n"
             )
-            .replace_regex(
-                re.escape(
-                    """ RunFromWindowThread(
-        hTaskbarWnd, [](void* pParam) { ApplySettingsFromTaskbarThread(); }, 0);"""
-                ),
+            # Since v1.3.4, upstream also waits here while unloading, for the
+            # calls its arrange hook queued on the taskbar's thread. That hook
+            # is disabled in _patch_start_menu_logic, so there are none.
+            .replace_function(
+                "void ApplySettingsStartButtonPosition(HWND hTaskbarWnd)",
                 read_patch("startbuttonposition_apply_settings_window_guard.cpp"),
-                in_function="void ApplySettingsStartButtonPosition(HWND hTaskbarWnd)",
+                label="apply settings only to a taskbar window that exists",
             )
             .replace_regex(
                 re.escape(
@@ -255,6 +255,21 @@ class StartButtonPosition(URLProcessor):
             label="disable upstream arrange hook body",
         )
 
+        # Fork addition. Since v1.3.4, upstream opens the Start button's
+        # right-click menu at the left edge of the screen whatever its settings
+        # say, because it always keeps the Start button there. Here the button
+        # is in the island, and the menu is moved to it only with
+        # MoveFlyoutStartMenu on (see MoveStartButtonContextMenuAnchorTai). With
+        # that off, the menu stays where Windows opens it.
+        patch.replace_literal(
+            "!g_unloading && g_inShowStartButtonContextMenu)",
+            "!g_unloading && g_settings_startbuttonposition.startMenuOnTheLeft &&\n"
+            "        g_inShowStartButtonContextMenu)",
+            count=1,
+            in_function="HRESULT WINAPI TaskbarFrame_get_Alignment_Hook(void* pThis, int* alignment)",
+            label="keep the Start button's menu tied to MoveFlyoutStartMenu",
+        )
+
         patch.replace_function(
             "void ApplyStyleClassicStartMenu(FrameworkElement content, bool verticalTaskbar)",
             read_patch("startbuttonposition_apply_style_classic_start_menu.cpp"),
@@ -394,19 +409,18 @@ class StartButtonPosition(URLProcessor):
             "int g_searchMenuOriginalPos, g_startMenuOriginalWidth;",
             count=1,
         )
+        # From upstream's placement of Search to the end of the hook. Since
+        # v1.3.4 upstream ends with two moves, one before a window is shown and
+        # one after it is hidden. Only the first is needed here, as hiding
+        # returned early above. For how the window is moved, see
+        # MoveFlyoutWindowTai.
         patch.replace_regex(
-            r"if \(target == DwmTarget::SearchHost\).*?\}\s+SetWindowPos",
-            read_patch("startbuttonposition_start_menu_position_code.cpp")+ "\nSetWindowPos",
-            count=1,
-            label="replace SetWindowPos target branch",
-        )
-        # Fork addition: see MoveFlyoutWindowTai.
-        patch.replace_literal(
-            "SetWindowPos(hwnd, nullptr, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE);",
-            "MoveFlyoutWindowTai(hwnd, x, y, cx, cy);",
+            r"if \(target == DwmTarget::SearchHost\) \{.*return hr;",
+            read_patch("startbuttonposition_start_menu_position_code.cpp")
+            + "\nMoveFlyoutWindowTai(hwnd, x, y, cx, cy);\n    return original();",
             count=1,
             in_function="HRESULT WINAPI DwmSetWindowAttribute_Hook(",
-            label="move flyouts without waiting on them",
+            label="replace the placement and the move",
         )
         # Up to v1.3.2 this also removed the collapse of the pinned buttons
         # (margin.Right = -width and its undo), which sat in ApplyStyle(XamlRoot)
