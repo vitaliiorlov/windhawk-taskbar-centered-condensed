@@ -2,7 +2,7 @@
 // @id              taskbar-dock-like-vo
 // @name            TAI (taskbar as island) for Windows 11 - vo fork
 // @description     Centers and floats the taskbar as an animated dock. Fork changes are linked under Details.
-// @version         1.5.292-vo
+// @version         1.5.293-vo
 // @author          vitaliiorlov (fork of DarkionAvey)
 // @github          https://github.com/vitaliiorlov/windhawk-taskbar-centered-condensed
 // @include         explorer.exe
@@ -163,6 +163,7 @@ modify the source files in the `mod-parts` directory.
 | `MoveTrayContextMenus` | Move tray icon menus with Taskbar | When enabled, the right-click menus of the clock and the system tray icons (network, volume, battery, language) open at the right end of the taskbar, lined up with the Notification Center, instead of at the right edge of the screen. Default is on. | Boolean (true/false) |
 | `StartMenuOnActiveMonitor` | Open Start on the monitor in use | When enabled, the Start menu opened with the Win key (or Ctrl+Esc) opens on the monitor of the window you are working in, or the one under the mouse when the desktop or a taskbar has focus, instead of always on the main display. A taskbar's Start button already opens it on that taskbar's monitor. Only monitors with a taskbar are used. Default is on. | Boolean (true/false) |
 | `AutoHideShowUnderTaskbarOnly` | Show an auto-hidden taskbar only from under it | When the taskbar hides automatically, it comes back only when the mouse reaches the screen edge under the taskbar, instead of anywhere along that edge. The rest of the edge is left to the windows behind it. Default is on. | Boolean (true/false) |
+| `AutoHideOnlyWhenCovered` | Hide only when a window covers the taskbar | For the mod "Taskbar auto-hide when maximized". When enabled, windows and notifications beside the taskbar no longer hide it, only those that touch it. Default is on. | Boolean (true/false) |
 | `LogFlyoutPlacement` | Log flyout placement to a file | When enabled, a line is added to windhawk_popup_log.txt in %TEMP% each time the Start menu, Search, a flyout or a taskbar menu is placed, to help diagnose placement bugs. At 1 MB the file is renamed windhawk_popup_log.old.txt and a new one is started. Default is off. | Boolean (true/false) |
 */
 // ==/WindhawkModReadme==
@@ -302,6 +303,9 @@ modify the source files in the `mod-parts` directory.
 - AutoHideShowUnderTaskbarOnly: true
   $name: Show an auto-hidden taskbar only from under it
   $description: When the taskbar hides automatically, it comes back only when the mouse reaches the screen edge under the taskbar, instead of anywhere along that edge. The rest of the edge is left to the windows behind it. Default is on.
+- AutoHideOnlyWhenCovered: true
+  $name: Hide only when a window covers the taskbar
+  $description: For the mod "Taskbar auto-hide when maximized". When enabled, windows and notifications beside the taskbar no longer hide it, only those that touch it. Default is on.
 - LogFlyoutPlacement: false
   $name: Log flyout placement to a file
   $description: When enabled, a line is added to windhawk_popup_log.txt in %TEMP% each time the Start menu, Search, a flyout or a taskbar menu is placed, to help diagnose placement bugs. At 1 MB the file is renamed windhawk_popup_log.old.txt and a new one is started. Default is off.
@@ -464,6 +468,7 @@ struct ModSettings {
   bool userDefinedAlignFlyoutInner;
   bool userDefinedNotificationCenterPrimaryOnly;
   bool userDefinedAutoHideShowUnderTaskbarOnly;
+  bool userDefinedAutoHideOnlyWhenCovered;
   bool userDefinedCustomizeTaskbarBackground;
   bool userDefinedDisableCustomBlurBackground;
   double userDefinedAppsDividerThickness;
@@ -487,6 +492,11 @@ bool GetUserDefinedNotificationCenterPrimaryOnly() {
 bool GetUserDefinedAutoHideShowUnderTaskbarOnly() {
   std::lock_guard<std::recursive_mutex> lock(g_settingsMutex);
   return g_settings.userDefinedAutoHideShowUnderTaskbarOnly;
+}
+// Fork addition: see TaskbarIslandTai.
+bool GetUserDefinedAutoHideOnlyWhenCovered() {
+  std::lock_guard<std::recursive_mutex> lock(g_settingsMutex);
+  return g_settings.userDefinedAutoHideOnlyWhenCovered;
 }
 #include <cstdint>
 #include <cstdio>
@@ -4495,6 +4505,7 @@ Target g_target;
 std::atomic<bool> g_taskbarViewDllLoadedStartButtonPosition;
 thread_local bool g_TaskbarCollapsibleLayoutXamlTraits_ArrangeOverride;
 thread_local bool g_inShowStartButtonContextMenu;
+// The search menu window moved by the mod, or null.
 HWND g_searchMenuWnd, g_startMenuWnd;
 // The search menu's x before it was moved, or y with a vertical taskbar.
 int g_searchMenuOriginalPos, g_startMenuOriginalWidth;
@@ -4606,7 +4617,18 @@ SystemButton IdentifySystemButton(FrameworkElement element) {
             return SystemButton::Widgets;
         }
     } else if (className == L"Taskbar.TaskbarExtensionElement") {
-        return SystemButton::Search;
+        // On newer builds, the system tray is an extension element too.
+        auto contentControl = element.try_as<Controls::ContentControl>();
+        auto content = contentControl ? contentControl.Content() : nullptr;
+        if (!content) {
+            return SystemButton::None;
+        }
+        // The second is the search button of the WinUI 3 search app.
+        auto contentClassName = winrt::get_class_name(content);
+        if (contentClassName == L"SearchUx.SearchUI.SearchButtonControl" ||
+            contentClassName == L"ComposerTaskbarUX.SystemComposerEntryButton") {
+            return SystemButton::Search;
+        }
     }
     return SystemButton::None;
 }
@@ -4809,10 +4831,12 @@ bool ApplyStyle(XamlRoot xamlRoot) {if(true)return false;
     FrameworkElement xamlRootContent =
         xamlRoot.Content().try_as<FrameworkElement>();
     FrameworkElement taskbarFrameRepeater = nullptr;
+    // On newer builds, the XAML root content is the taskbar frame itself.
     FrameworkElement child = xamlRootContent;
-    if (child &&
-        (child = FindChildByClassName(child, L"Taskbar.TaskbarFrame")) &&
-        (child = FindChildByName(child, L"RootGrid")) &&
+    if (child && winrt::get_class_name(child) != L"Taskbar.TaskbarFrame") {
+        child = FindChildByClassName(child, L"Taskbar.TaskbarFrame");
+    }
+    if (child && (child = FindChildByName(child, L"RootGrid")) &&
         (child = FindChildByName(child, L"TaskbarFrameRepeater"))) {
         taskbarFrameRepeater = child;
     }
@@ -5064,7 +5088,7 @@ if (dispatcher.HasThreadAccess()) {
         0);
 }
 void ApplySettingsStartButtonPosition(HWND hTaskbarWnd) {
-      if (hTaskbarWnd && IsWindow(hTaskbarWnd)) {
+    if (hTaskbarWnd && IsWindow(hTaskbarWnd)) {
         RunFromWindowThread(
             hTaskbarWnd, [](void* pParam) { ApplySettingsFromTaskbarThread(); }, 0);
     }
@@ -5206,10 +5230,12 @@ HRESULT WINAPI TaskbarCollapsibleLayoutXamlTraits_ArrangeOverride_Hook(
         Wh_ApplyHookOperations();
         return true;
     }();
+    // Arrange can be nested.
+    bool prev = g_TaskbarCollapsibleLayoutXamlTraits_ArrangeOverride;
     g_TaskbarCollapsibleLayoutXamlTraits_ArrangeOverride = true;
     HRESULT ret = TaskbarCollapsibleLayoutXamlTraits_ArrangeOverride_Original(
         pThis, context, size, resultSize);
-    g_TaskbarCollapsibleLayoutXamlTraits_ArrangeOverride = false;
+    g_TaskbarCollapsibleLayoutXamlTraits_ArrangeOverride = prev;
     return ret;
 }
 using ExperienceToggleButton_UpdateButtonPadding_t = void(WINAPI*)(void* pThis);
@@ -5276,6 +5302,7 @@ void WINAPI CSecondaryTray__AutoHide_Hook(void* pThis, bool param1) {
 #endif
 static UINT g_shellHookMessageTai = 0;
 static bool TryCorrectShellHookMinRectMessageTai(UINT Msg, WPARAM wParam, LPARAM lParam);
+static void CutAutoHideRectToIslandTai(UINT Msg, WPARAM wParam, LPARAM lParam);
 using TrayUI_WndProc_t = LRESULT(WINAPI*)(void* pThis, HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, bool* flag);
 TrayUI_WndProc_t TrayUI_WndProc_Original;
 LRESULT WINAPI TrayUI_WndProc_Hook(void* pThis, HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, bool* flag) {
@@ -5283,6 +5310,8 @@ LRESULT WINAPI TrayUI_WndProc_Hook(void* pThis, HWND hWnd, UINT Msg, WPARAM wPar
   LRESULT ret = TrayUI_WndProc_Original
       ? TrayUI_WndProc_Original(pThis, hWnd, Msg, wParam, lParam, flag)
       : 0;
+  // Fork addition: see TaskbarIslandTai.
+  CutAutoHideRectToIslandTai(Msg, wParam, lParam);
     if (TryCorrectShellHookMinRectMessageTai(Msg, wParam, lParam)) {
         return ret;
       }
@@ -6503,7 +6532,7 @@ HRESULT WINAPI RoGetActivationFactory_Hook(HSTRING activatableClassId,
 }
 }  // namespace StartMenuUI
 void RestoreMenuPositions() {
-    if (g_searchMenuWnd && g_searchMenuOriginalPos) {
+    if (g_searchMenuWnd) {
         HMONITOR monitor =
             MonitorFromWindow(g_searchMenuWnd, MONITOR_DEFAULTTONEAREST);
         RECT rect;
@@ -6523,7 +6552,6 @@ void RestoreMenuPositions() {
             }
         }
         g_searchMenuWnd = nullptr;
-        g_searchMenuOriginalPos = 0;
         g_searchMenuMonitor = nullptr;
     }
 }
@@ -11316,6 +11344,7 @@ void UpdateGlobalSettings() {
   g_settings.userDefinedAlignFlyoutInner = (getInt(L"AlignFlyoutInner") != 0);
   g_settings.userDefinedNotificationCenterPrimaryOnly = (getInt(L"NotificationCenterPrimaryOnly") != 0);
   g_settings.userDefinedAutoHideShowUnderTaskbarOnly = (getInt(L"AutoHideShowUnderTaskbarOnly") != 0) && !g_unloading;
+  g_settings.userDefinedAutoHideOnlyWhenCovered = (getInt(L"AutoHideOnlyWhenCovered") != 0);
   g_settings.userDefinedCustomizeTaskbarBackground = (getInt(L"CustomizeTaskbarBackground") != 0);
   g_settings.userDefinedDisableCustomBlurBackground = (getInt(L"DisableCustomBlurBackground") != 0);
   // Fork addition: see OpenPopupLogFileTai.
@@ -11779,6 +11808,104 @@ static bool TakeTaskbarRevealZoneAppliedTai(HWND taskbarWindow) {
   it->second.applied = false;
   return true;
 }
+// Fork addition: with m417z's "Taskbar auto-hide when maximized", a window hides
+// the taskbar only when it touches the island, not anywhere along the bottom of
+// the monitor (AutoHideOnlyWhenCovered).
+//
+// That mod keeps the taskbar shown until a window is maximized or overlaps it.
+// For the overlap it asks the main taskbar's window procedure where a monitor's
+// taskbar is, with a message of its own, and gets the strip Windows keeps for
+// the taskbar, as wide as the monitor. So a window beside the island hid the
+// taskbar without touching it. Telegram Desktop's own notifications did: it
+// puts them in a corner of the work area, the bottom right one by default, and
+// the work area includes the strip while the taskbar auto-hides. So could the
+// redesigned Start menu, on the monitor beside the one it opened on: its window
+// is as wide as its monitor, and moving its panel to the island (see
+// StartMenuFrameRecordTai) can push the window's edge onto the next one.
+//
+// The strip is cut to the island once the message has been handled, so it
+// doesn't matter which of the two mods hooked the window procedure first.
+struct TaskbarIslandTai {
+  // In the coordinates of the window's region.
+  int left = 0;
+  int right = 0;
+  // The window's width they belong to. When the taskbar moves to a monitor of
+  // another width, they are out of date until the next ApplyStyle pass.
+  int windowWidth = 0;
+  // The last answer given, to log changes only.
+  RECT answer{};
+};
+static std::mutex g_taskbarIslandsMutexTai;
+static std::unordered_map<HWND, TaskbarIslandTai> g_taskbarIslandsTai;
+// From UpdateTaskbarWindowRegion, on each pass and for hidden taskbars too.
+static void RecordTaskbarIslandTai(HWND taskbarWindow, int left, int right,
+                                   int windowWidth) {
+  std::lock_guard<std::mutex> lock(g_taskbarIslandsMutexTai);
+  auto it = g_taskbarIslandsTai.find(taskbarWindow);
+  if (it == g_taskbarIslandsTai.end()) {
+    std::erase_if(g_taskbarIslandsTai,
+                  [](auto const& entry) { return !IsWindow(entry.first); });
+    it = g_taskbarIslandsTai.try_emplace(taskbarWindow).first;
+  }
+  it->second.left = left;
+  it->second.right = right;
+  it->second.windowWidth = windowWidth;
+}
+// For a taskbar drawn over its whole width.
+static void ForgetTaskbarIslandTai(HWND taskbarWindow) {
+  std::lock_guard<std::mutex> lock(g_taskbarIslandsMutexTai);
+  g_taskbarIslandsTai.erase(taskbarWindow);
+}
+// From TrayUI_WndProc_Hook, for every message, after it was handled.
+static void CutAutoHideRectToIslandTai(UINT Msg, WPARAM wParam, LPARAM lParam) {
+  static const UINT autoHideRectMessage = RegisterWindowMessageW(
+      L"Windhawk_GetTaskbarRect_taskbar-auto-hide-when-maximized");
+  if (Msg != autoHideRectMessage || !autoHideRectMessage || !lParam ||
+      !GetUserDefinedAutoHideOnlyWhenCovered()) {
+    return;
+  }
+  const auto monitor = reinterpret_cast<HMONITOR>(wParam);
+  RECT& strip = *reinterpret_cast<RECT*>(lParam);
+  // Empty when the monitor has no taskbar. The island is only known along a
+  // horizontal one.
+  if (IsRectEmpty(&strip) ||
+      strip.right - strip.left < strip.bottom - strip.top) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(g_taskbarIslandsMutexTai);
+  for (auto& [taskbarWindow, island] : g_taskbarIslandsTai) {
+    RECT window{};
+    if (!GetWindowRect(taskbarWindow, &window) ||
+        GetTaskbarMonitorTai(taskbarWindow) != monitor) {
+      continue;
+    }
+    if (window.right - window.left != island.windowWidth) {
+      return;
+    }
+    // Hiding only moves the window up and down, so its left and right edges
+    // hold for a hidden taskbar too. A mirrored window's region is measured
+    // from its right edge.
+    const bool mirrored =
+        GetWindowLongPtrW(taskbarWindow, GWL_EXSTYLE) & WS_EX_LAYOUTRTL;
+    const RECT visible{
+        mirrored ? window.right - island.right : window.left + island.left,
+        strip.top,
+        mirrored ? window.right - island.left : window.left + island.right,
+        strip.bottom};
+    RECT answer{};
+    if (!IntersectRect(&answer, &strip, &visible)) {
+      return;
+    }
+    if (!EqualRect(&answer, &island.answer)) {
+      Wh_Log(L"[AutoHide] %p: windows hide it at x %ld to %ld, not %ld to %ld",
+             taskbarWindow, answer.left, answer.right, strip.left,
+             strip.right);
+      island.answer = answer;
+    }
+    strip = answer;
+    return;
+  }
+}
 // regionBox holds the bounds of the region this function last set, which is
 // how a region of Windows' is told apart from the mod's. force re-applies a
 // region the window already has the bounds of, for when only its corner
@@ -11813,6 +11940,12 @@ bool UpdateTaskbarWindowRegion(HWND taskbarWindow,
   if (x1 < 0) x1 = 0;
   if (x2 > wndW) x2 = wndW;
   const bool onMonitor = IsTaskbarWindowOnItsMonitorTai(taskbarWindow, wnd);
+  // Fork addition: see TaskbarIslandTai.
+  if (x2 - x1 >= 10) {
+    RecordTaskbarIslandTai(taskbarWindow, x1, x2, wndW);
+  } else {
+    ForgetTaskbarIslandTai(taskbarWindow);
+  }
   // Fork addition: see TaskbarRevealZoneTai. Too small an island is not used,
   // as for the clip below.
   const bool revealZone =
@@ -13774,6 +13907,8 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
     const bool clearRegion =
         g_unloading || g_settings.userDefinedFullWidthTaskbarBackground;
     if (clearRegion) {
+      // Fork addition: see TaskbarIslandTai.
+      ForgetTaskbarIslandTai(taskbarWindow);
       // Fork addition: see TaskbarRevealZoneTai.
       RestoreTaskbarRevealZoneTai(taskbarWindow);
       RECT current{};
