@@ -371,6 +371,19 @@ See the [README](README.md) for installing and building.
     closes, the fork now rebuilds each taskbar's blur three times over the
     next second, so it picks up the desktop again.
 
+30. **Windows beside the island no longer hide the taskbar.** With m417z's
+    "Taskbar auto-hide when maximized", the taskbar hides when a window
+    overlaps it, but for that mod the taskbar is the whole strip along the
+    bottom of the screen. So a window in a corner hid the taskbar without
+    touching the island. Telegram Desktop's own notifications did, as
+    Telegram puts them at the very bottom of the screen, in the right corner
+    by default, while the taskbar auto-hides. So could Start, on the screen
+    beside the one it opened on, once the fork had moved its window (see 28).
+    The fork now gives that mod the island's place instead, so only a window
+    that touches the island hides the taskbar. Maximized and full-screen
+    windows still hide it. Controlled by the `AutoHideOnlyWhenCovered`
+    setting (on by default).
+
 Everything else — the island auto-scaling, the WindhawkBlur engine, the
 Y-above-taskbar clamp and Notification-Center detection — is upstream's
 code, used as-is. Earlier versions of this fork carried their own
