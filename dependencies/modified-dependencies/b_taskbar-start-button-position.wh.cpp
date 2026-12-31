@@ -55,6 +55,7 @@ Target g_target;
 std::atomic<bool> g_taskbarViewDllLoadedStartButtonPosition;
 thread_local bool g_TaskbarCollapsibleLayoutXamlTraits_ArrangeOverride;
 thread_local bool g_inShowStartButtonContextMenu;
+// The search menu window moved by the mod, or null.
 HWND g_searchMenuWnd, g_startMenuWnd;
 // The search menu's x before it was moved, or y with a vertical taskbar.
 int g_searchMenuOriginalPos, g_startMenuOriginalWidth;
@@ -166,7 +167,18 @@ SystemButton IdentifySystemButton(FrameworkElement element) {
             return SystemButton::Widgets;
         }
     } else if (className == L"Taskbar.TaskbarExtensionElement") {
-        return SystemButton::Search;
+        // On newer builds, the system tray is an extension element too.
+        auto contentControl = element.try_as<Controls::ContentControl>();
+        auto content = contentControl ? contentControl.Content() : nullptr;
+        if (!content) {
+            return SystemButton::None;
+        }
+        // The second is the search button of the WinUI 3 search app.
+        auto contentClassName = winrt::get_class_name(content);
+        if (contentClassName == L"SearchUx.SearchUI.SearchButtonControl" ||
+            contentClassName == L"ComposerTaskbarUX.SystemComposerEntryButton") {
+            return SystemButton::Search;
+        }
     }
     return SystemButton::None;
 }
@@ -369,10 +381,12 @@ bool ApplyStyle(XamlRoot xamlRoot) {if(true)return false;
     FrameworkElement xamlRootContent =
         xamlRoot.Content().try_as<FrameworkElement>();
     FrameworkElement taskbarFrameRepeater = nullptr;
+    // On newer builds, the XAML root content is the taskbar frame itself.
     FrameworkElement child = xamlRootContent;
-    if (child &&
-        (child = FindChildByClassName(child, L"Taskbar.TaskbarFrame")) &&
-        (child = FindChildByName(child, L"RootGrid")) &&
+    if (child && winrt::get_class_name(child) != L"Taskbar.TaskbarFrame") {
+        child = FindChildByClassName(child, L"Taskbar.TaskbarFrame");
+    }
+    if (child && (child = FindChildByName(child, L"RootGrid")) &&
         (child = FindChildByName(child, L"TaskbarFrameRepeater"))) {
         taskbarFrameRepeater = child;
     }
@@ -624,7 +638,7 @@ if (dispatcher.HasThreadAccess()) {
         0);
 }
 void ApplySettingsStartButtonPosition(HWND hTaskbarWnd) {
-      if (hTaskbarWnd && IsWindow(hTaskbarWnd)) {
+    if (hTaskbarWnd && IsWindow(hTaskbarWnd)) {
         RunFromWindowThread(
             hTaskbarWnd, [](void* pParam) { ApplySettingsFromTaskbarThread(); }, 0);
     }
@@ -766,10 +780,12 @@ HRESULT WINAPI TaskbarCollapsibleLayoutXamlTraits_ArrangeOverride_Hook(
         Wh_ApplyHookOperations();
         return true;
     }();
+    // Arrange can be nested.
+    bool prev = g_TaskbarCollapsibleLayoutXamlTraits_ArrangeOverride;
     g_TaskbarCollapsibleLayoutXamlTraits_ArrangeOverride = true;
     HRESULT ret = TaskbarCollapsibleLayoutXamlTraits_ArrangeOverride_Original(
         pThis, context, size, resultSize);
-    g_TaskbarCollapsibleLayoutXamlTraits_ArrangeOverride = false;
+    g_TaskbarCollapsibleLayoutXamlTraits_ArrangeOverride = prev;
     return ret;
 }
 using ExperienceToggleButton_UpdateButtonPadding_t = void(WINAPI*)(void* pThis);
@@ -2063,7 +2079,7 @@ HRESULT WINAPI RoGetActivationFactory_Hook(HSTRING activatableClassId,
 }
 }  // namespace StartMenuUI
 void RestoreMenuPositions() {
-    if (g_searchMenuWnd && g_searchMenuOriginalPos) {
+    if (g_searchMenuWnd) {
         HMONITOR monitor =
             MonitorFromWindow(g_searchMenuWnd, MONITOR_DEFAULTTONEAREST);
         RECT rect;
@@ -2083,7 +2099,6 @@ void RestoreMenuPositions() {
             }
         }
         g_searchMenuWnd = nullptr;
-        g_searchMenuOriginalPos = 0;
         g_searchMenuMonitor = nullptr;
     }
 }
