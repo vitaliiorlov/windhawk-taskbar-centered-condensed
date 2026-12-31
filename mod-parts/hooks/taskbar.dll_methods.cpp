@@ -31,6 +31,7 @@ void WINAPI CSecondaryTray__AutoHide_Hook(void* pThis, bool param1) {
 #endif
 static UINT g_shellHookMessageTai = 0;
 static bool TryCorrectShellHookMinRectMessageTai(UINT Msg, WPARAM wParam, LPARAM lParam);
+static void CutAutoHideRectToIslandTai(UINT Msg, WPARAM wParam, LPARAM lParam);
 
 using TrayUI_WndProc_t = LRESULT(WINAPI*)(void* pThis, HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, bool* flag);
 TrayUI_WndProc_t TrayUI_WndProc_Original;
@@ -39,6 +40,8 @@ LRESULT WINAPI TrayUI_WndProc_Hook(void* pThis, HWND hWnd, UINT Msg, WPARAM wPar
   LRESULT ret = TrayUI_WndProc_Original
       ? TrayUI_WndProc_Original(pThis, hWnd, Msg, wParam, lParam, flag)
       : 0;
+  // Fork addition: see TaskbarIslandTai.
+  CutAutoHideRectToIslandTai(Msg, wParam, lParam);
     if (TryCorrectShellHookMinRectMessageTai(Msg, wParam, lParam)) {
         return ret;
       }

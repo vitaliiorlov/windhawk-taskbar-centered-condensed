@@ -4133,6 +4133,7 @@ void UpdateGlobalSettings() {
   g_settings.userDefinedAlignFlyoutInner = (getInt(L"AlignFlyoutInner") != 0);
   g_settings.userDefinedNotificationCenterPrimaryOnly = (getInt(L"NotificationCenterPrimaryOnly") != 0);
   g_settings.userDefinedAutoHideShowUnderTaskbarOnly = (getInt(L"AutoHideShowUnderTaskbarOnly") != 0) && !g_unloading;
+  g_settings.userDefinedAutoHideOnlyWhenCovered = (getInt(L"AutoHideOnlyWhenCovered") != 0);
   g_settings.userDefinedCustomizeTaskbarBackground = (getInt(L"CustomizeTaskbarBackground") != 0);
   g_settings.userDefinedDisableCustomBlurBackground = (getInt(L"DisableCustomBlurBackground") != 0);
   // Fork addition: see OpenPopupLogFileTai.
@@ -4611,6 +4612,108 @@ static bool TakeTaskbarRevealZoneAppliedTai(HWND taskbarWindow) {
   return true;
 }
 
+// Fork addition: with m417z's "Taskbar auto-hide when maximized", a window hides
+// the taskbar only when it touches the island, not anywhere along the bottom of
+// the monitor (AutoHideOnlyWhenCovered).
+//
+// That mod keeps the taskbar shown until a window is maximized or overlaps it.
+// For the overlap it asks the main taskbar's window procedure where a monitor's
+// taskbar is, with a message of its own, and gets the strip Windows keeps for
+// the taskbar, as wide as the monitor. So a window beside the island hid the
+// taskbar without touching it. Telegram Desktop's own notifications did: it
+// puts them in a corner of the work area, the bottom right one by default, and
+// the work area includes the strip while the taskbar auto-hides. So could the
+// redesigned Start menu, on the monitor beside the one it opened on: its window
+// is as wide as its monitor, and moving its panel to the island (see
+// StartMenuFrameRecordTai) can push the window's edge onto the next one.
+//
+// The strip is cut to the island once the message has been handled, so it
+// doesn't matter which of the two mods hooked the window procedure first.
+struct TaskbarIslandTai {
+  // In the coordinates of the window's region.
+  int left = 0;
+  int right = 0;
+  // The window's width they belong to. When the taskbar moves to a monitor of
+  // another width, they are out of date until the next ApplyStyle pass.
+  int windowWidth = 0;
+  // The last answer given, to log changes only.
+  RECT answer{};
+};
+static std::mutex g_taskbarIslandsMutexTai;
+static std::unordered_map<HWND, TaskbarIslandTai> g_taskbarIslandsTai;
+
+// From UpdateTaskbarWindowRegion, on each pass and for hidden taskbars too.
+static void RecordTaskbarIslandTai(HWND taskbarWindow, int left, int right,
+                                   int windowWidth) {
+  std::lock_guard<std::mutex> lock(g_taskbarIslandsMutexTai);
+  auto it = g_taskbarIslandsTai.find(taskbarWindow);
+  if (it == g_taskbarIslandsTai.end()) {
+    std::erase_if(g_taskbarIslandsTai,
+                  [](auto const& entry) { return !IsWindow(entry.first); });
+    it = g_taskbarIslandsTai.try_emplace(taskbarWindow).first;
+  }
+  it->second.left = left;
+  it->second.right = right;
+  it->second.windowWidth = windowWidth;
+}
+
+// For a taskbar drawn over its whole width.
+static void ForgetTaskbarIslandTai(HWND taskbarWindow) {
+  std::lock_guard<std::mutex> lock(g_taskbarIslandsMutexTai);
+  g_taskbarIslandsTai.erase(taskbarWindow);
+}
+
+// From TrayUI_WndProc_Hook, for every message, after it was handled.
+static void CutAutoHideRectToIslandTai(UINT Msg, WPARAM wParam, LPARAM lParam) {
+  static const UINT autoHideRectMessage = RegisterWindowMessageW(
+      L"Windhawk_GetTaskbarRect_taskbar-auto-hide-when-maximized");
+  if (Msg != autoHideRectMessage || !autoHideRectMessage || !lParam ||
+      !GetUserDefinedAutoHideOnlyWhenCovered()) {
+    return;
+  }
+  const auto monitor = reinterpret_cast<HMONITOR>(wParam);
+  RECT& strip = *reinterpret_cast<RECT*>(lParam);
+  // Empty when the monitor has no taskbar. The island is only known along a
+  // horizontal one.
+  if (IsRectEmpty(&strip) ||
+      strip.right - strip.left < strip.bottom - strip.top) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(g_taskbarIslandsMutexTai);
+  for (auto& [taskbarWindow, island] : g_taskbarIslandsTai) {
+    RECT window{};
+    if (!GetWindowRect(taskbarWindow, &window) ||
+        GetTaskbarMonitorTai(taskbarWindow) != monitor) {
+      continue;
+    }
+    if (window.right - window.left != island.windowWidth) {
+      return;
+    }
+    // Hiding only moves the window up and down, so its left and right edges
+    // hold for a hidden taskbar too. A mirrored window's region is measured
+    // from its right edge.
+    const bool mirrored =
+        GetWindowLongPtrW(taskbarWindow, GWL_EXSTYLE) & WS_EX_LAYOUTRTL;
+    const RECT visible{
+        mirrored ? window.right - island.right : window.left + island.left,
+        strip.top,
+        mirrored ? window.right - island.left : window.left + island.right,
+        strip.bottom};
+    RECT answer{};
+    if (!IntersectRect(&answer, &strip, &visible)) {
+      return;
+    }
+    if (!EqualRect(&answer, &island.answer)) {
+      Wh_Log(L"[AutoHide] %p: windows hide it at x %ld to %ld, not %ld to %ld",
+             taskbarWindow, answer.left, answer.right, strip.left,
+             strip.right);
+      island.answer = answer;
+    }
+    strip = answer;
+    return;
+  }
+}
+
 // regionBox holds the bounds of the region this function last set, which is
 // how a region of Windows' is told apart from the mod's. force re-applies a
 // region the window already has the bounds of, for when only its corner
@@ -4645,6 +4748,12 @@ bool UpdateTaskbarWindowRegion(HWND taskbarWindow,
   if (x1 < 0) x1 = 0;
   if (x2 > wndW) x2 = wndW;
   const bool onMonitor = IsTaskbarWindowOnItsMonitorTai(taskbarWindow, wnd);
+  // Fork addition: see TaskbarIslandTai.
+  if (x2 - x1 >= 10) {
+    RecordTaskbarIslandTai(taskbarWindow, x1, x2, wndW);
+  } else {
+    ForgetTaskbarIslandTai(taskbarWindow);
+  }
   // Fork addition: see TaskbarRevealZoneTai. Too small an island is not used,
   // as for the clip below.
   const bool revealZone =
@@ -6661,6 +6770,8 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
     const bool clearRegion =
         g_unloading || g_settings.userDefinedFullWidthTaskbarBackground;
     if (clearRegion) {
+      // Fork addition: see TaskbarIslandTai.
+      ForgetTaskbarIslandTai(taskbarWindow);
       // Fork addition: see TaskbarRevealZoneTai.
       RestoreTaskbarRevealZoneTai(taskbarWindow);
       RECT current{};

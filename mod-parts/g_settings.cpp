@@ -34,6 +34,7 @@ struct ModSettings {
   bool userDefinedAlignFlyoutInner;
   bool userDefinedNotificationCenterPrimaryOnly;
   bool userDefinedAutoHideShowUnderTaskbarOnly;
+  bool userDefinedAutoHideOnlyWhenCovered;
   bool userDefinedCustomizeTaskbarBackground;
   bool userDefinedDisableCustomBlurBackground;
   double userDefinedAppsDividerThickness;
@@ -61,4 +62,10 @@ bool GetUserDefinedNotificationCenterPrimaryOnly() {
 bool GetUserDefinedAutoHideShowUnderTaskbarOnly() {
   std::lock_guard<std::recursive_mutex> lock(g_settingsMutex);
   return g_settings.userDefinedAutoHideShowUnderTaskbarOnly;
+}
+
+// Fork addition: see TaskbarIslandTai.
+bool GetUserDefinedAutoHideOnlyWhenCovered() {
+  std::lock_guard<std::recursive_mutex> lock(g_settingsMutex);
+  return g_settings.userDefinedAutoHideOnlyWhenCovered;
 }
