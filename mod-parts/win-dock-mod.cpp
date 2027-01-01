@@ -1868,16 +1868,113 @@ void SetDividerForElement(FrameworkElement const& element, float const& panelHei
   }
   winrt::Windows::UI::Xaml::Hosting::ElementCompositionPreview::SetElementChildVisual(element, shapeVisual);
 }
-void ChangeControlCenterIconSize(FrameworkElement const& systemTrayFrameGrid) {
-  if (!g_settings.userDefinedStyleTrayArea) return;
+// Fork addition: a tray size of 0 is left to Windows. These are the values
+// Windows had on the tray's elements before the mod changed them, so that
+// setting a size back to 0, and turning the mod off, puts them back. Only used
+// on the taskbar thread, which all taskbars share.
+enum class TrayPropertyTai {
+  ButtonWidth,
+  ButtonHeight,
+  ButtonCornerRadius,
+  IconWidth,
+  IconHeight,
+  IconFontSize,
+};
+struct TrayOriginalTai {
+  TrayPropertyTai property;
+  uintptr_t elementIdentity;
+  winrt::weak_ref<FrameworkElement> element;
+  // ReadLocalValue's result: DependencyProperty::UnsetValue() when Windows had
+  // no value on the element itself.
+  winrt::Windows::Foundation::IInspectable value;
+};
+[[clang::no_destroy]] std::optional<std::vector<TrayOriginalTai>>
+    g_trayOriginalsTai{std::in_place};
 
+DependencyProperty GetTrayDependencyPropertyTai(TrayPropertyTai property) {
+  switch (property) {
+    case TrayPropertyTai::ButtonWidth:
+    case TrayPropertyTai::IconWidth:
+      return FrameworkElement::WidthProperty();
+    case TrayPropertyTai::ButtonHeight:
+    case TrayPropertyTai::IconHeight:
+      return FrameworkElement::HeightProperty();
+    case TrayPropertyTai::ButtonCornerRadius:
+      return Controls::Grid::CornerRadiusProperty();
+    case TrayPropertyTai::IconFontSize:
+      break;
+  }
+  return Controls::TextBlock::FontSizeProperty();
+}
+
+// Whether the settings ask for a value of the mod's. The buttons get the
+// taskbar's height and the task buttons' corners with either size set.
+bool IsTrayPropertySetByModTai(TrayPropertyTai property) {
+  const bool buttonSize = g_settings.userDefinedTrayButtonSize > 0;
+  const bool iconSize = g_settings.userDefinedTrayIconSize > 0;
+  switch (property) {
+    case TrayPropertyTai::ButtonWidth:
+      return buttonSize;
+    case TrayPropertyTai::ButtonHeight:
+    case TrayPropertyTai::ButtonCornerRadius:
+      return buttonSize || iconSize;
+    default:
+      return iconSize;
+  }
+}
+
+void SetTrayPropertyTai(FrameworkElement const& element,
+                        TrayPropertyTai property,
+                        winrt::Windows::Foundation::IInspectable const& value) {
+  if (!g_trayOriginalsTai || !IsTrayPropertySetByModTai(property)) return;
+  auto& originals = *g_trayOriginalsTai;
+  try {
+    const auto dependencyProperty = GetTrayDependencyPropertyTai(property);
+    const uintptr_t identity = ObjectIdentityTai(element);
+    const bool saved = std::any_of(
+        originals.begin(), originals.end(), [&](auto const& original) {
+          return original.property == property &&
+                 original.elementIdentity == identity && original.element.get();
+        });
+    if (!saved) {
+      std::erase_if(originals,
+                    [](auto const& original) { return !original.element.get(); });
+      originals.push_back({property, identity, winrt::make_weak(element),
+                           element.ReadLocalValue(dependencyProperty)});
+    }
+    element.SetValue(dependencyProperty, value);
+  } catch (...) {
+    Wh_Log(L"[Tray] setting a size failed: %08X", winrt::to_hresult());
+  }
+}
+
+// Puts Windows' values back where the settings no longer ask for the mod's.
+void RestoreTrayPropertiesTai() {
+  if (!g_trayOriginalsTai) return;
+  std::erase_if(*g_trayOriginalsTai, [](auto const& original) {
+    if (IsTrayPropertySetByModTai(original.property)) return false;
+    try {
+      if (auto element = original.element.get()) {
+        RestoreLocalValueTai(element,
+                             GetTrayDependencyPropertyTai(original.property),
+                             original.value);
+      }
+    } catch (...) {
+      Wh_Log(L"[Tray] restoring a size failed: %08X", winrt::to_hresult());
+    }
+    return true;
+  });
+}
+
+void ChangeControlCenterIconSize(FrameworkElement const& systemTrayFrameGrid) {
+  if (!g_settings.userDefinedTrayIconSize) return;
+
+  const auto trayIconSize = winrt::box_value(static_cast<double>(g_settings.userDefinedTrayIconSize));
   if (auto ControlCenterButton = FindChildByName(systemTrayFrameGrid, L"ControlCenterButton")) {
     if (auto innerGrid = FindChildByClassName(ControlCenterButton, L"Windows.UI.Xaml.Controls.Grid")) {
       if (auto ContentPresenter = FindChildByName(innerGrid, L"ContentPresenter")) {
         if (auto innerItemPresenter = FindChildByClassName(ContentPresenter, L"Windows.UI.Xaml.Controls.ItemsPresenter")) {
           if (auto innerStackPanel = FindChildByClassName(innerItemPresenter, L"Windows.UI.Xaml.Controls.StackPanel")) {
-            auto userDefinedTrayIconSizeStr = std::to_wstring(g_settings.userDefinedTrayIconSize);
-
             int childCount = Media::VisualTreeHelper::GetChildrenCount(innerStackPanel);
             for (int i = 0; i < childCount; ++i) {
               auto child = Media::VisualTreeHelper::GetChild(innerStackPanel, i).try_as<FrameworkElement>();
@@ -1895,19 +1992,19 @@ void ChangeControlCenterIconSize(FrameworkElement const& systemTrayFrameGrid) {
 
               if (auto Layer = FindChildByName(ContainerGridInner, L"Underlay")) {
                 if (auto InnerTextBlock = FindChildByName(Layer, L"InnerTextBlock")) {
-                  SetElementPropertyFromString(InnerTextBlock, L"Windows.UI.Xaml.Controls.TextBlock", L"FontSize", userDefinedTrayIconSizeStr);
+                  SetTrayPropertyTai(InnerTextBlock, TrayPropertyTai::IconFontSize, trayIconSize);
                 }
               }
 
               if (auto Layer = FindChildByName(ContainerGridInner, L"Base")) {
                 if (auto InnerTextBlock = FindChildByName(Layer, L"InnerTextBlock")) {
-                  SetElementPropertyFromString(InnerTextBlock, L"Windows.UI.Xaml.Controls.TextBlock", L"FontSize", userDefinedTrayIconSizeStr);
+                  SetTrayPropertyTai(InnerTextBlock, TrayPropertyTai::IconFontSize, trayIconSize);
                 }
               }
 
               if (auto Layer = FindChildByName(ContainerGridInner, L"AccentOverlay")) {
                 if (auto InnerTextBlock = FindChildByName(Layer, L"InnerTextBlock")) {
-                  SetElementPropertyFromString(InnerTextBlock, L"Windows.UI.Xaml.Controls.TextBlock", L"FontSize", userDefinedTrayIconSizeStr);
+                  SetTrayPropertyTai(InnerTextBlock, TrayPropertyTai::IconFontSize, trayIconSize);
                 }
               }
             }
@@ -1918,9 +2015,13 @@ void ChangeControlCenterIconSize(FrameworkElement const& systemTrayFrameGrid) {
   }
 }
 void ProcessStackPanelChildren(FrameworkElement const& stackPanel, float const& panelHeight) {
-  if (!g_settings.userDefinedStyleTrayArea) return;
+  if (!g_settings.userDefinedTrayIconSize && !g_settings.userDefinedTrayButtonSize) return;
 
-  auto userDefinedTaskButtonCornerRadius = std::to_wstring(g_settings.userDefinedTaskButtonCornerRadius);
+  const auto trayIconSize = winrt::box_value(static_cast<double>(g_settings.userDefinedTrayIconSize));
+  const auto trayButtonSize = winrt::box_value(static_cast<double>(g_settings.userDefinedTrayButtonSize));
+  const auto taskbarHeight = winrt::box_value(static_cast<double>(g_settings.userDefinedTaskbarHeight));
+  const double buttonCornerRadius = g_settings.userDefinedTaskButtonCornerRadius;
+  const auto cornerRadius = winrt::box_value(CornerRadius{buttonCornerRadius, buttonCornerRadius, buttonCornerRadius, buttonCornerRadius});
   int childCount = Media::VisualTreeHelper::GetChildrenCount(stackPanel);
   for (int i = 0; i < childCount; ++i) {
     auto child = Media::VisualTreeHelper::GetChild(stackPanel, i).try_as<FrameworkElement>();
@@ -1952,15 +2053,12 @@ void ProcessStackPanelChildren(FrameworkElement const& stackPanel, float const& 
 
     if (!imageCtrl) continue;
 
-    if (g_settings.userDefinedStyleTrayArea) {
-      child.Width(g_settings.userDefinedTrayButtonSize);
-      child.Height(g_settings.userDefinedTaskbarHeight);
-
-      SetElementPropertyFromString(containerGrid, L"Windows.UI.Xaml.Controls.Grid", L"CornerRadius", userDefinedTaskButtonCornerRadius);
-
-      image.Width(g_settings.userDefinedTrayIconSize);
-      image.Height(g_settings.userDefinedTrayIconSize);
-    }
+    // Fork addition: see TrayOriginalTai.
+    SetTrayPropertyTai(child, TrayPropertyTai::ButtonWidth, trayButtonSize);
+    SetTrayPropertyTai(child, TrayPropertyTai::ButtonHeight, taskbarHeight);
+    SetTrayPropertyTai(containerGrid, TrayPropertyTai::ButtonCornerRadius, cornerRadius);
+    SetTrayPropertyTai(image, TrayPropertyTai::IconWidth, trayIconSize);
+    SetTrayPropertyTai(image, TrayPropertyTai::IconHeight, trayIconSize);
   }
 }
 void StyleNativeDividerElement(winrt::Windows::UI::Xaml::FrameworkElement const& element) {
@@ -1978,7 +2076,7 @@ void StyleNativeDividerElement(winrt::Windows::UI::Xaml::FrameworkElement const&
     }
   }
 
-  PCWSTR originalHex = Wh_GetStringSetting(L"TaskbarBorderColorHex");
+  PCWSTR originalHex = Wh_GetStringSetting(L"Lines.TaskbarBorderColorHex");
   PCWSTR hex = originalHex;
   if (!hex || *hex == L'\0') {
     hex = L"#ffffff";
@@ -4328,103 +4426,104 @@ void UpdateGlobalSettings() {
   std::lock_guard<std::recursive_mutex> settingsLock(g_settingsMutex);
   auto getInt = [&](PCWSTR key) { return Wh_GetIntSetting(key); };
   auto clamp = [](int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; };
-  // Booleans
+  // Fork addition: a setting's name starts with its group's (see
+  // mod-settings.yml).
   // TaskItemsAlignment picks where the task buttons sit: at the bar's left edge
   // (`island`, the previous look) or on the screen's centre (`center`, as
   // Windows' own Center alignment does). The mod follows only this setting; it
   // does not read Windows' own. See ApplyStyle.
-  PCWSTR taskItemsAlignment = Wh_GetStringSetting(L"TaskItemsAlignment");
   g_settings.userDefinedCenterTaskItems =
-      !g_unloading && taskItemsAlignment &&
-      _wcsicmp(taskItemsAlignment, L"center") == 0;
-  if (taskItemsAlignment) {
-    Wh_FreeStringSetting(taskItemsAlignment);
-  }
+      !g_unloading &&
+      IsSettingOptionTai(L"Buttons.TaskItemsAlignment", L"center");
   // TaskbarWidthPercent pins the bar's width, as a share of each screen's
   // width, instead of letting the content (buttons, tray and TrayTaskGap)
   // decide it. 0 keeps the automatic width. See ApplyStyle.
-  g_settings.userDefinedTaskbarWidthPercent = clamp(getInt(L"TaskbarWidthPercent"), 0, 100);
-  g_settings.userDefinedFlatTaskbarBottomCorners = (getInt(L"FlatTaskbarBottomCorners") != 0);
-  g_settings.userDefinedFullWidthTaskbarBackground = (getInt(L"FullWidthTaskbarBackground") != 0) || g_unloading;
-  if (g_settings.userDefinedFullWidthTaskbarBackground) g_settings.userDefinedFlatTaskbarBottomCorners = true;
-  g_settings.userDefinedIgnoreShowDesktopButton = (getInt(L"IgnoreShowDesktopButton") != 0);
-  g_settings.userDefinedTrayAreaDivider = (getInt(L"TrayAreaDivider") != 0) && !g_unloading;
-  g_settings.userDefinedStyleTrayArea = (getInt(L"StyleTrayArea") != 0);
-  g_settings.userDefinedAlignFlyoutInner = (getInt(L"AlignFlyoutInner") != 0);
-  g_settings.userDefinedNotificationCenterPrimaryOnly = (getInt(L"NotificationCenterPrimaryOnly") != 0);
-  g_settings.userDefinedAutoHideShowUnderTaskbarOnly = (getInt(L"AutoHideShowUnderTaskbarOnly") != 0) && !g_unloading;
-  g_settings.userDefinedAutoHideOnlyWhenCovered = (getInt(L"AutoHideOnlyWhenCovered") != 0);
-  g_settings.userDefinedCustomizeTaskbarBackground = (getInt(L"CustomizeTaskbarBackground") != 0);
-  g_settings.userDefinedDisableCustomBlurBackground = (getInt(L"DisableCustomBlurBackground") != 0);
+  g_settings.userDefinedTaskbarWidthPercent = clamp(getInt(L"Size.TaskbarWidthPercent"), 0, 100);
+  // Fork addition: TaskbarStyle, BackgroundStyle and NotificationCenter each
+  // took the place of two on/off settings, whose flags they set.
+  g_settings.userDefinedFullWidthTaskbarBackground = g_unloading || IsSettingOptionTai(L"Size.TaskbarStyle", L"fullWidth");
+  g_settings.userDefinedFlatTaskbarBottomCorners =
+      g_settings.userDefinedFullWidthTaskbarBackground ||
+      IsSettingOptionTai(L"Size.TaskbarStyle", L"docked");
+  g_settings.userDefinedIgnoreShowDesktopButton = (getInt(L"Tray.IgnoreShowDesktopButton") != 0);
+  g_settings.userDefinedTrayAreaDivider = (getInt(L"Lines.TrayAreaDivider") != 0) && !g_unloading;
+  g_settings.userDefinedAlignFlyoutInner = (getInt(L"Flyouts.AlignFlyoutInner") != 0);
+  // Whether it is moved at all is read with the other Start button position
+  // settings (see start_button_position.py).
+  g_settings.userDefinedNotificationCenterPrimaryOnly = IsSettingOptionTai(L"Flyouts.NotificationCenter", L"primaryOnly");
+  g_settings.userDefinedAutoHideShowUnderTaskbarOnly = (getInt(L"AutoHide.AutoHideShowUnderTaskbarOnly") != 0) && !g_unloading;
+  g_settings.userDefinedAutoHideOnlyWhenCovered = (getInt(L"AutoHide.AutoHideOnlyWhenCovered") != 0);
+  g_settings.userDefinedCustomizeTaskbarBackground = !IsSettingOptionTai(L"Background.BackgroundStyle", L"none");
+  g_settings.userDefinedDisableCustomBlurBackground = IsSettingOptionTai(L"Background.BackgroundStyle", L"solid");
   // Fork addition: see OpenPopupLogFileTai.
   g_logFlyoutPlacementTai.store(getInt(L"LogFlyoutPlacement") != 0,
                                 std::memory_order_relaxed);
-  PCWSTR appsDividerAlignment = Wh_GetStringSetting(L"AppsDividerAlignment");
-  g_settings.userDefinedDividerLeftAligned =
-      appsDividerAlignment && _wcsicmp(appsDividerAlignment, L"left") == 0;
-  if (appsDividerAlignment) {
-    Wh_FreeStringSetting(appsDividerAlignment);
-  }
+  g_settings.userDefinedDividerLeftAligned = IsSettingOptionTai(L"Lines.AppsDividerAlignment", L"left");
   // Gaps & Padding (non-negative)
-  g_settings.userDefinedTrayTaskGap = g_unloading ? 0 : std::max(0, getInt(L"TrayTaskGap"));
-  g_settings.userDefinedTaskbarBackgroundHorizontalPadding = g_unloading ? 0 : std::max(0, getInt(L"TaskbarBackgroundHorizontalPadding"));
+  g_settings.userDefinedTrayTaskGap = g_unloading ? 0 : std::max(0, getInt(L"Tray.TrayTaskGap"));
+  g_settings.userDefinedTaskbarBackgroundHorizontalPadding = g_unloading ? 0 : std::max(0, getInt(L"Size.TaskbarBackgroundHorizontalPadding"));
   // Offset Y (negative up; non-positive settings sit on the screen edge)
-  const int offsetY = std::max(-2, getInt(L"TaskbarOffsetY"));
+  const int offsetY = std::max(-2, getInt(L"Size.TaskbarOffsetY"));
   g_settings.userDefinedTaskbarOffsetY =
       (g_unloading || g_settings.userDefinedFlatTaskbarBottomCorners)
           ? 0
           : -offsetY;
   // Height & Sizes
-  int h = ClampInt(abs(ReadPositiveIntSettingOrDefault(L"TaskbarHeight", kDefaultTaskbarHeight)),
+  int h = ClampInt(abs(ReadPositiveIntSettingOrDefault(L"Size.TaskbarHeight", kDefaultTaskbarHeight)),
                    kMinTaskbarHeight,
                    kMaxTaskbarHeight);
   g_settings.userDefinedTaskbarHeight = g_unloading ? kSystemMediumTaskbarButtonSize : h;
-  int taskbarButtonSize = ClampInt(abs(ReadPositiveIntSettingOrDefault(L"TaskbarButtonSize", kDefaultTaskbarButtonSize)),
+  int taskbarButtonSize = ClampInt(abs(ReadPositiveIntSettingOrDefault(L"Buttons.TaskbarButtonSize", kDefaultTaskbarButtonSize)),
                                    kMinTaskbarButtonSize,
                                    kMaxTaskbarButtonSize);
   g_settings.userDefinedTaskbarButtonSize = g_unloading ? kSystemMediumTaskbarButtonSize : taskbarButtonSize;
   const int maxTaskbarIconSize =
       GetMaxTaskbarIconSizeForLayout(static_cast<int>(g_settings.userDefinedTaskbarHeight),
                                      static_cast<int>(g_settings.userDefinedTaskbarButtonSize));
-  int taskbarIconSize = ClampInt(abs(ReadPositiveIntSettingOrDefault(L"TaskbarIconSize", kDefaultTaskbarIconSize)),
+  int taskbarIconSize = ClampInt(abs(ReadPositiveIntSettingOrDefault(L"Buttons.TaskbarIconSize", kDefaultTaskbarIconSize)),
                                  kMinTaskbarIconSize,
                                  maxTaskbarIconSize);
   g_settings.userDefinedTaskbarIconSize = g_unloading ? kSystemMediumTaskbarIconSize : taskbarIconSize;
-  g_settings.userDefinedTrayIconSize = std::max(kMinTrayIconSize, getInt(L"TrayIconSize"));
-  g_settings.userDefinedTrayButtonSize = std::max(kMinTrayButtonSize, getInt(L"TrayButtonSize"));
+  // Fork addition: 0 leaves the size to Windows. See TrayOriginalTai.
+  auto getTraySize = [&](PCWSTR key, int smallest) {
+    const int size = g_unloading ? 0 : getInt(key);
+    return size > 0 ? std::max(smallest, size) : 0;
+  };
+  g_settings.userDefinedTrayIconSize = getTraySize(L"Tray.TrayIconSize", kMinTrayIconSize);
+  g_settings.userDefinedTrayButtonSize = getTraySize(L"Tray.TrayButtonSize", kMinTrayButtonSize);
   // Corner radii
-  float tcr = float(fmax(0.0f, getInt(L"TaskbarCornerRadius")));
+  float tcr = float(fmax(0.0f, getInt(L"Size.TaskbarCornerRadius")));
   tcr = fmin(tcr, g_settings.userDefinedTaskbarHeight / 2.0f);
   g_settings.userDefinedTaskbarCornerRadius = g_unloading ? 0.0f : tcr;
-  int btnCr = clamp(abs(getInt(L"TaskButtonCornerRadius")), 0, g_settings.userDefinedTaskbarHeight / 2);
+  int btnCr = clamp(abs(getInt(L"Buttons.TaskButtonCornerRadius")), 0, g_settings.userDefinedTaskbarHeight / 2);
   g_settings.userDefinedTaskButtonCornerRadius = g_unloading ? 0 : btnCr;
   // Opacities & tints (0–100)
-  int bgOp = clamp(abs(getInt(L"TaskbarBackgroundOpacity")), 0, 100);
+  int bgOp = clamp(abs(getInt(L"Background.TaskbarBackgroundOpacity")), 0, 100);
   g_settings.userDefinedTaskbarBackgroundOpacity = bgOp;
-  g_settings.userDefinedTaskbarBackgroundTint = clamp(abs(getInt(L"TaskbarBackgroundTint")), 0, 100);
-  g_settings.userDefinedTaskbarBackgroundLuminosity = clamp(abs(getInt(L"TaskbarBackgroundLuminosity")), 0, 100);
-  g_settings.userDefinedTaskbarBackgroundBlurAmount = clamp(abs(getInt(L"TaskbarBackgroundBlurAmount")), 0, 100);
-  g_settings.userDefinedTaskbarBackgroundTintSaturation = clamp(abs(getInt(L"TaskbarBackgroundTintSaturation")), 0, 500);
-  g_settings.userDefinedTaskbarBackgroundInversion = clamp(abs(getInt(L"TaskbarBackgroundInversion")), 0, 100);
-  PCWSTR bgTintColor = Wh_GetStringSetting(L"TaskbarBackgroundTintColor");
+  g_settings.userDefinedTaskbarBackgroundTint = clamp(abs(getInt(L"Background.TaskbarBackgroundTint")), 0, 100);
+  g_settings.userDefinedTaskbarBackgroundLuminosity = clamp(abs(getInt(L"Background.TaskbarBackgroundLuminosity")), 0, 100);
+  g_settings.userDefinedTaskbarBackgroundBlurAmount = clamp(abs(getInt(L"Background.TaskbarBackgroundBlurAmount")), 0, 100);
+  g_settings.userDefinedTaskbarBackgroundTintSaturation = clamp(abs(getInt(L"Background.TaskbarBackgroundTintSaturation")), 0, 500);
+  g_settings.userDefinedTaskbarBackgroundInversion = clamp(abs(getInt(L"Background.TaskbarBackgroundInversion")), 0, 100);
+  PCWSTR bgTintColor = Wh_GetStringSetting(L"Background.TaskbarBackgroundTintColor");
   g_settings.userDefinedTaskbarBackgroundTintColor = (bgTintColor && *bgTintColor) ? bgTintColor : L"{ThemeResource CardStrokeColorDefaultSolid}";
   if (bgTintColor) {
     Wh_FreeStringSetting(bgTintColor);
   }
-  PCWSTR bgFallbackColor = Wh_GetStringSetting(L"TaskbarBackgroundFallbackColor");
+  PCWSTR bgFallbackColor = Wh_GetStringSetting(L"Background.TaskbarBackgroundFallbackColor");
   g_settings.userDefinedTaskbarBackgroundFallbackColor = (bgFallbackColor && *bgFallbackColor) ? bgFallbackColor : L"{ThemeResource CardStrokeColorDefaultSolid}";
   if (bgFallbackColor) {
     Wh_FreeStringSetting(bgFallbackColor);
   }
   // Border opacity: 0–255
-  int bOp = clamp(abs(getInt(L"TaskbarBorderOpacity")), 0, 100);
+  int bOp = clamp(abs(getInt(L"Lines.TaskbarBorderOpacity")), 0, 100);
   g_settings.userDefinedTaskbarBorderOpacity = uint8_t(round(bOp * 2.55f));
   // Border thickness: 0.0–10.0 (10% of [0–100])
-  g_settings.userDefinedTaskbarBorderThickness = g_unloading ? 0.0f : (clamp(abs(getInt(L"TaskbarBorderThickness")), 0, 100) * 0.1f);
-  g_settings.userDefinedAppsDividerThickness = g_unloading ? 0.0f : (clamp(abs(getInt(L"AppsDividerThickness")), 0, 100) * 0.1f);
-  g_settings.userDefinedAppsDividerVerticalScale = g_unloading ? 0.0f : (clamp(abs(getInt(L"AppsDividerVerticalScale")), 0, 100) / 100.0f);
+  g_settings.userDefinedTaskbarBorderThickness = g_unloading ? 0.0f : (clamp(abs(getInt(L"Lines.TaskbarBorderThickness")), 0, 100) * 0.1f);
+  g_settings.userDefinedAppsDividerThickness = g_unloading ? 0.0f : (clamp(abs(getInt(L"Lines.AppsDividerThickness")), 0, 100) * 0.1f);
+  g_settings.userDefinedAppsDividerVerticalScale = g_unloading ? 0.0f : (clamp(abs(getInt(L"Lines.AppsDividerVerticalScale")), 0, 100) / 100.0f);
   // Border color
-  PCWSTR originalHex = Wh_GetStringSetting(L"TaskbarBorderColorHex");
+  PCWSTR originalHex = Wh_GetStringSetting(L"Lines.TaskbarBorderColorHex");
   PCWSTR hex = originalHex;
   if (!hex || *hex == L'\0') {
     hex = L"#ffffff";
@@ -4441,7 +4540,7 @@ void UpdateGlobalSettings() {
     Wh_FreeStringSetting(originalHex);
   }
   // String list
-  PCWSTR dividerAppNames = Wh_GetStringSetting(L"DividedAppNames");
+  PCWSTR dividerAppNames = Wh_GetStringSetting(L"Lines.DividedAppNames");
   CompileDividedAppPatternsTai(SplitAndTrim(dividerAppNames));
   if (dividerAppNames) {
     Wh_FreeStringSetting(dividerAppNames);
@@ -4454,9 +4553,7 @@ bool HasInvalidSettings() {
   if ((int)g_settings.userDefinedTaskbarOffsetY < -2 && !g_settings.userDefinedFlatTaskbarBottomCorners) return true;
   if (g_settings.userDefinedTaskbarHeight < kMinTaskbarHeight || g_settings.userDefinedTaskbarHeight > kMaxTaskbarHeight) return true;
   if (g_settings.userDefinedTaskbarIconSize <= 0) return true;
-  if (g_settings.userDefinedTrayIconSize <= 0) return true;
   if (g_settings.userDefinedTaskbarButtonSize <= 0) return true;
-  if (g_settings.userDefinedTrayButtonSize <= 0) return true;
   if (g_settings.userDefinedTaskbarCornerRadius < 0.0f || g_settings.userDefinedTaskbarCornerRadius > (g_settings.userDefinedTaskbarHeight / 2.0f)) return true;
   if (g_settings.userDefinedTaskButtonCornerRadius < 0 || g_settings.userDefinedTaskButtonCornerRadius > (g_settings.userDefinedTaskbarHeight / 2)) return true;
   if (g_settings.userDefinedTaskbarBackgroundOpacity > 100) return true;
@@ -4496,7 +4593,6 @@ void LogAllSettings() {
   Wh_Log(L"setting %d %s", g_settings.userDefinedCenterTaskItems ? 1 : 0, L"userDefinedCenterTaskItems");
   Wh_Log(L"setting %d %s", g_settings.userDefinedTaskbarWidthPercent, L"userDefinedTaskbarWidthPercent");
   Wh_Log(L"setting %d %s", g_settings.userDefinedIgnoreShowDesktopButton ? 1 : 0, L"userDefinedIgnoreShowDesktopButton");
-  Wh_Log(L"setting %d %s", g_settings.userDefinedStyleTrayArea ? 1 : 0, L"userDefinedStyleTrayArea");
   Wh_Log(L"setting %d %s", g_settings.userDefinedTrayAreaDivider ? 1 : 0, L"userDefinedTrayAreaDivider");
   Wh_Log(L"setting %d %s", g_settings.borderColorR, L"borderColorR");
   Wh_Log(L"setting %d %s", g_settings.borderColorG, L"borderColorG");
@@ -5490,7 +5586,7 @@ CActionCenterExperienceManager_GetViewPosition_t
 // still runs at uncloak; keep the two in step. Only the horizontal position
 // changes, as there, and the same cases are left alone: a flyout that does not
 // hang from the top of its monitor (the y != 0 check there), and secondary
-// monitors under NotificationCenterPrimaryOnly.
+// monitors when it is moved on the main display only.
 static void PlaceNotificationCenterViewRectTai(RECT* rect) {
   if (g_unloading ||
       !g_settings_startbuttonposition.MoveFlyoutNotificationCenter) {
@@ -5632,7 +5728,7 @@ static bool MonitorHasTaskbarTai(HMONITOR monitor) {
 HRESULT WINAPI ImmersiveMonitorHelper_AdjustMonitorConnectedIfNeeded_Hook(
     void* pThis) {
   if (!g_unloading && ImmersiveMonitorHelper_ConnectToMonitor_Original &&
-      Wh_GetIntSetting(L"StartMenuOnActiveMonitor")) {
+      Wh_GetIntSetting(L"Flyouts.StartMenuOnActiveMonitor")) {
     HMONITOR monitor = GetMonitorInUseTai();
     MONITORINFOEXW monitorInfo{};
     monitorInfo.cbSize = sizeof(monitorInfo);
@@ -6184,7 +6280,7 @@ static void MoveTrayContextMenuAnchorTai(winrt::Windows::Foundation::Point& posi
   if (g_unloading ||
       (taskbarLocation != kTaskbarLocationTopTai &&
        taskbarLocation != kTaskbarLocationBottomTai) ||
-      Wh_GetIntSetting(L"MoveTrayContextMenus") == 0) {
+      Wh_GetIntSetting(L"Flyouts.MoveTrayContextMenus") == 0) {
     return;
   }
   ContextMenuTaskbarTai taskbar;
@@ -7460,6 +7556,8 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
     Wh_Log(L"Error: clipHeight<=0");
     return false;
   }
+  // Fork addition: see TrayOriginalTai.
+  RestoreTrayPropertiesTai();
   ProcessStackPanelChildren(stackPanel, clipHeight);
   ChangeControlCenterIconSize(systemTrayFrameGrid);
   auto trayOverflowArrowNotifyIconStack = FindChildByName(systemTrayFrameGrid, L"NotifyIconStack");
@@ -7875,10 +7973,10 @@ BOOL WINAPI SetWindowPos_Hook(HWND hWnd, HWND hWndInsertAfter, int X, int Y, int
   // Fork addition: see g_languageIndicatorCentersXDip.
   if (isInputSwitch && !(uFlags & SWP_NOMOVE) &&
       processId == GetCurrentProcessId() &&
-      Wh_GetIntSetting(L"MoveFlyoutKeyboardLayout") != 0) {
+      Wh_GetIntSetting(L"Flyouts.MoveFlyoutKeyboardLayout") != 0) {
     X = PlaceInputSwitchFlyoutXTai(hWnd, X, Y, cx, cy, uFlags);
   }
-  if (isControlCenter && Wh_GetIntSetting(L"MoveFlyoutControlCenter") != 0 &&
+  if (isControlCenter && Wh_GetIntSetting(L"Flyouts.MoveFlyoutControlCenter") != 0 &&
       _wcsicmp(GetProcessExeName(processId).c_str(), L"ShellHost.exe") == 0) {
     HMONITOR monitor = MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST);
     if (!monitor) {
@@ -7902,7 +8000,7 @@ BOOL WINAPI SetWindowPos_Hook(HWND hWnd, HWND hWndInsertAfter, int X, int Y, int
       }
       float dpiScale = static_cast<float>(monitorDpiX) / 96.0f;
       const int flyoutInnerPaddingPx = GetFlyoutInnerPaddingPx(dpiScale);
-      X = static_cast<int>(lastRecordedTrayRightMostEdgeForMonitor * dpiScale + flyoutInnerPaddingPx - (Wh_GetIntSetting(L"AlignFlyoutInner") ? cx : (cx / 2.0f)));
+      X = static_cast<int>(lastRecordedTrayRightMostEdgeForMonitor * dpiScale + flyoutInnerPaddingPx - (Wh_GetIntSetting(L"Flyouts.AlignFlyoutInner") ? cx : (cx / 2.0f)));
       Wh_Log(L"[SetWindowPos] New X %d", X);
     } else {
       Wh_Log(L"[SetWindowPos] No reference state for monitor %s", monitorName.c_str());
@@ -8161,9 +8259,10 @@ void Wh_ModBeforeUninit() {
   HWND hTaskbarWnd = FindCurrentProcessTaskbarWnd();
   if (hTaskbarWnd && IsWindow(hTaskbarWnd)) {
     // Fork addition: like ApplySettings, plus the restore of the tray item's
-    // transform (see TrayItemTransformTrackerTai) and of the background fill
-    // (see BackgroundFillOriginalTai) in the same taskbar thread callback, so
-    // no frame is drawn in between.
+    // transform (see TrayItemTransformTrackerTai), of the background fill
+    // (see BackgroundFillOriginalTai) and of the tray sizes (see
+    // TrayOriginalTai) in the same taskbar thread callback, so no frame is
+    // drawn in between.
     RunFromWindowThread(
         hTaskbarWnd,
         [](void*) {
@@ -8173,6 +8272,9 @@ void Wh_ModBeforeUninit() {
           RestoreTrayItemTransformsTai();
           RestoreTaskButtonIconsTai();
           RestoreBackgroundFillOriginalsTai();
+          // Both tray sizes count as 0 while the mod unloads.
+          RestoreTrayPropertiesTai();
+          g_trayOriginalsTai.reset();
         },
         nullptr);
   }

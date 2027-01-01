@@ -798,6 +798,13 @@ void RestoreLocalValueTai(DependencyObject const& object,
     return;
   }
   try {
+    // A binding is read as the expression that carries it out, which can't be
+    // set as a value.
+    if (auto expression = value.try_as<Data::BindingExpression>()) {
+      Data::BindingOperations::SetBinding(object, property,
+                                          expression.ParentBinding());
+      return;
+    }
     object.SetValue(property, value);
   } catch (...) {
     object.ClearValue(property);

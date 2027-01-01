@@ -1,6 +1,6 @@
 constexpr int kDefaultTaskbarHeight = 74;
 constexpr int kDefaultTaskbarIconSize = 42;
-constexpr int kDefaultTaskbarButtonSize = 74;
+constexpr int kDefaultTaskbarButtonSize = 72;
 constexpr int kDefaultTaskbarOffsetY = 6;
 constexpr int kSystemSmallTaskbarIconSize = 16;
 constexpr int kSystemMediumTaskbarIconSize = 24;
@@ -62,6 +62,16 @@ int ClampInt(int value, int minValue, int maxValue) {
 int ReadPositiveIntSettingOrDefault(const wchar_t* key, int defaultValue) {
     int value = Wh_GetIntSetting(key);
     return value > 0 ? value : defaultValue;
+}
+
+// Fork addition: whether a setting with a list of options is set to this one.
+bool IsSettingOptionTai(const wchar_t* key, const wchar_t* option) {
+    const wchar_t* value = Wh_GetStringSetting(key);
+    const bool chosen = value && _wcsicmp(value, option) == 0;
+    if (value) {
+        Wh_FreeStringSetting(value);
+    }
+    return chosen;
 }
 
 int GetMaxTaskbarIconSizeForLayout(int taskbarHeight, int taskbarButtonSize) {

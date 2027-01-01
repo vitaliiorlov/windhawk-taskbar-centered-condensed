@@ -492,9 +492,9 @@ class StartButtonPosition(URLProcessor):
         )
         patch.replace_literal(
             'Wh_GetIntSetting(L"startMenuOnTheLeft");',
-            'Wh_GetIntSetting(L"MoveFlyoutStartMenu");\n'
+            'Wh_GetIntSetting(L"Flyouts.MoveFlyoutStartMenu");\n'
             'g_settings_startbuttonposition.MoveFlyoutNotificationCenter = '
-            'Wh_GetIntSetting(L"MoveFlyoutNotificationCenter");',
+            '!IsSettingOptionTai(L"Flyouts.NotificationCenter", L"windows");',
             count=1,
             label="load custom flyout settings",
         )

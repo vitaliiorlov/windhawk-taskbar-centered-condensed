@@ -1,13 +1,13 @@
 void LoadSettingsTBIconSize() {
     const int requestedHeight =
-        ReadPositiveIntSettingOrDefault(L"TaskbarHeight", kDefaultTaskbarHeight);
+        ReadPositiveIntSettingOrDefault(L"Size.TaskbarHeight", kDefaultTaskbarHeight);
     int taskbarHeight = ClampInt(abs(requestedHeight), kMinTaskbarHeight, kMaxTaskbarHeight);
 
     const int taskbarOffsetY =
-        std::max(0, Wh_GetIntSetting(L"TaskbarOffsetY"));
+        std::max(0, Wh_GetIntSetting(L"Size.TaskbarOffsetY"));
     const int heightExpansion =
-        ((Wh_GetIntSetting(L"FlatTaskbarBottomCorners") ||
-          Wh_GetIntSetting(L"FullWidthTaskbarBackground"))
+        ((IsSettingOptionTai(L"Size.TaskbarStyle", L"docked") ||
+          IsSettingOptionTai(L"Size.TaskbarStyle", L"fullWidth"))
              ? 0
              : (taskbarOffsetY * 2));
     g_settings_tbiconsize.taskbarHeight = ClampInt(
@@ -16,14 +16,14 @@ void LoadSettingsTBIconSize() {
         kMaxTaskbarHeight + (kDefaultTaskbarOffsetY * 2));
 
     const int requestedButtonSize =
-        ReadPositiveIntSettingOrDefault(L"TaskbarButtonSize", kDefaultTaskbarButtonSize);
+        ReadPositiveIntSettingOrDefault(L"Buttons.TaskbarButtonSize", kDefaultTaskbarButtonSize);
     const int taskbarButtonSize =
         ClampInt(abs(requestedButtonSize), kMinTaskbarButtonSize, kMaxTaskbarButtonSize);
     g_settings_tbiconsize.taskbarButtonWidth = taskbarButtonSize;
     g_settings_tbiconsize.taskbarButtonWidthSmall = taskbarButtonSize;
 
     const int requestedIconSize =
-        ReadPositiveIntSettingOrDefault(L"TaskbarIconSize", kDefaultTaskbarIconSize);
+        ReadPositiveIntSettingOrDefault(L"Buttons.TaskbarIconSize", kDefaultTaskbarIconSize);
     const int maxIconSize =
         GetMaxTaskbarIconSizeForLayout(g_settings_tbiconsize.taskbarHeight, taskbarButtonSize);
     g_settings_tbiconsize.iconSize = ClampInt(abs(requestedIconSize), kMinTaskbarIconSize, maxIconSize);

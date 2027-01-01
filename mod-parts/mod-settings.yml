@@ -1,227 +1,267 @@
-- TaskbarHeight: 74
-  $name: Taskbar height
-  $description: Set the height of the taskbar. Default is 74
-  $type: unsigned int
+- Size:
+  - TaskbarHeight: 74
+    $name: Height
+    $description: From 44 to 200. Default is 74.
+    #! $min: 44
+    #! $max: 200
+    #! $format: slider
 
-- TaskbarIconSize: 42
-  $name: Taskbar icon size
-  $description: Set the width and height of taskbar icons. Values below 8 are clamped to 8; values above the current taskbar/button size are clamped to fit. Default is 42
-  $type: unsigned int
+  - TaskbarWidthPercent: 0
+    $name: Width (%)
+    $description: Share of each screen's width, or 0 to fit the buttons and the tray. Never narrower than those. Default is 0.
+    #! $min: 0
+    #! $max: 100
+    #! $format: slider
 
-- TaskbarButtonSize: 72
-  $name: Taskbar button size
-  $description: Set the size (width and height) of taskbar buttons. Default is 72
-  $type: unsigned int
+  - TaskbarStyle: floating
+    $name: Style
+    $options:
+    - floating: Floating, with all corners rounded
+    - docked: On the screen edge, with square bottom corners
+    - fullWidth: On the screen edge, with the background across the whole screen
 
-- TaskbarOffsetY: 6
-  $name: Taskbar vertical offset
-  $description: Move the taskbar up or down. Padding of the same value is applied to the top. Default is 6
-  $type: unsigned int
+  - TaskbarOffsetY: 6
+    $name: Gap below the taskbar
+    $description: Only for the floating style. The same gap is kept above the taskbar. Default is 6.
+    #! $min: -2
+    #! $showIf:
+    #!   TaskbarStyle: floating
 
-- TrayTaskGap: 10
-  $name: Tray task gap
-  $description: Adjust the space between the task area and the tray area. Default is 10
-  $type: unsigned int
+  - TaskbarCornerRadius: 22
+    $name: Corner radius
+    $description: 0 is square, half the height is the roundest. Default is 22.
+    #! $min: 0
+    #! $max: 100
 
-- TaskbarBackgroundHorizontalPadding: 2
-  $name: Taskbar background horizontal padding
-  $description: Set the horizontal padding on both sides of the taskbar background. Default is 2
-  $type: unsigned int
+  - TaskbarBackgroundHorizontalPadding: 2
+    $name: Space at both ends
+    $description: Background left of the first button and right of the tray. Default is 2.
+    #! $min: 0
+  $name: Size and shape
 
-- FullWidthTaskbarBackground: false
-  $name: Full-width taskbar background
-  $description: When enabled, the taskbar background fills the entire width of the screen, similar to the default Windows behavior. Default is off
-  $type: bool
+- Buttons:
+  - TaskItemsAlignment: island
+    $name: Position
+    $options:
+    - island: At the left end of the taskbar
+    - center: In the middle of the screen
 
-- TaskItemsAlignment: "island"
-  $name: Task item alignment
-  $description: Centred keeps the task buttons in the middle of the screen, like Windows' own Center alignment. Default is left edge
-  $options:
-  - island: Buttons at the bar's left edge
-  - center: Buttons centred on screen
+  - TaskbarIconSize: 42
+    $name: Icon size
+    $description: At least 8, at most the taskbar's height and the button width. Default is 42.
+    #! $min: 8
+    #! $max: 200
 
-- TaskbarWidthPercent: 0
-  $name: Taskbar width (%)
-  $description: Width of the bar as a percentage of each screen's width, or 0 to fit its content. Never narrower than the buttons and tray. Default is 0
-  $type: unsigned int
+  - TaskbarButtonSize: 72
+    $name: Button width
+    $description: From 44 to 300. Buttons are always as high as the taskbar. Default is 72.
+    #! $min: 44
+    #! $max: 300
 
-- IgnoreShowDesktopButton: false
-  $name: Ignore "Show Desktop" button
-  $description: When enabled, the "Show Desktop" button is ignored in width calculations. Default is off
-  $type: bool
+  - TaskButtonCornerRadius: 18
+    $name: Button corner radius
+    $description: How rounded the highlight behind an icon is. Default is 18.
+    #! $min: 0
+    #! $max: 100
+  $name: Buttons and icons
 
-- TaskbarCornerRadius: 22
-  $name: Taskbar corner radius
-  $description: Controls how rounded the taskbar corners appear. Default is 22
-  $type: unsigned int
+- Tray:
+  - TrayTaskGap: 10
+    $name: Gap before the tray
+    $description: Space between the buttons and the tray. Default is 10.
+    #! $min: 0
 
-- TaskButtonCornerRadius: 18
-  $name: Task button corner radius
-  $description: Controls how rounded the corners of individual task buttons are. Default is 18
-  $type: unsigned int
+  - TrayIconSize: 0
+    $name: Tray icon size
+    $description: 15 or more, or 0 to keep Windows' own size. Default is 0.
+    #! $min: 0
 
-- FlatTaskbarBottomCorners: false
-  $name: Flat bottom corners
-  $description: When enabled, the bottom corners of the taskbar will be squared and the taskbar will dock to the screen edge. This overrides the taskbar offset; this is always on with the full-width taskbar background option. Default is off
-  $type: bool
+  - TrayButtonSize: 0
+    $name: Tray button width
+    $description: 20 or more, or 0 to keep Windows' own width. Only for app icons, not for the clock, network, volume and battery. Default is 0.
+    #! $min: 0
 
-- CustomizeTaskbarBackground: true
-  $name: Stylize the taskbar background
-  $description: When enabled, this mod applies its taskbar background visuals. When disabled, this mod skips all taskbar background changes so other Windhawk mods can provide their own background. Default is on
-  $type: bool
+  - IgnoreShowDesktopButton: false
+    $name: Leave out the "Show desktop" strip
+    $description: The taskbar then ends before the thin strip at its right end. Default is off.
+  $name: Tray
 
-- DisableCustomBlurBackground: false
-  $name: Disable custom blur background
-  $description: When enabled, the WindhawkBlur brush is skipped and only the fallback color is used, producing a solid background. Background blur, tint, tint color, luminosity, saturation, and inversion settings are ignored. This also activates automatically when background tint is 100, background blur amount is 0, or background inversion is 100. Default is off
-  $type: bool
+- Background:
+  - BackgroundStyle: blur
+    $name: Style
+    $description: Left to Windows or another mod, the taskbar's corner radius and border aren't drawn either.
+    $options:
+    - blur: Blurred glass
+    - solid: Solid color
+    - none: Leave it to Windows or another mod
 
-- TaskbarBackgroundOpacity: 100
-  $name: Background opacity
-  $description: Adjust the opacity of the taskbar background. 0 = fully transparent, 100 = fully opaque. Default is 100
-  $type: unsigned int
+  - TaskbarBackgroundOpacity: 100
+    $name: Opacity (%)
+    $description: 0 is invisible. Default is 100.
+    #! $min: 0
+    #! $max: 100
+    #! $format: slider
+    #! $hideIf:
+    #!   BackgroundStyle: none
 
-- TaskbarBackgroundTint: 0
-  $name: Background tint
-  $description: Modify the taskbar tint level. Higher values = more tint. Range 0-100. Default is 0
-  $type: unsigned int
+  - TaskbarBackgroundFallbackColor: "{ThemeResource CardStrokeColorDefaultSolid}"
+    $name: Solid color
+    $description: |-
+      For the solid style. The blurred one uses it while energy saver is on or Windows' transparency effects are off.
+      #RRGGBB, #AARRGGBB or {ThemeResource Name}.
+    #! $format: colorArgb
+    #! $hideIf:
+    #!   BackgroundStyle: none
 
-- TaskbarBackgroundLuminosity: 20
-  $name: Background luminosity
-  $description: Adjust luminosity of the taskbar background. Higher values = more opaque, lower values = more glass-like. Range 0-100. Default is 20
-  $type: unsigned int
+  - TaskbarBackgroundBlurAmount: 30
+    $name: Blur
+    $description: From 0 to 100. 0 shows the solid color instead. Default is 30.
+    #! $min: 0
+    #! $max: 100
+    #! $format: slider
+    #! $showIf:
+    #!   BackgroundStyle: blur
 
-- TaskbarBackgroundBlurAmount: 30
-  $name: Background blur amount
-  $description: WindhawkBlur Gaussian blur amount. Higher values make the taskbar glass blur stronger. Must be non-negative. Default is 30
-  $type: unsigned int
+  - TaskbarBackgroundTint: 0
+    $name: Tint (%)
+    $description: How much of the tint color is laid over the blur. 100 shows the solid color instead. Default is 0.
+    #! $min: 0
+    #! $max: 100
+    #! $format: slider
+    #! $showIf:
+    #!   BackgroundStyle: blur
 
-- TaskbarBackgroundTintColor: "{ThemeResource CardStrokeColorDefaultSolid}"
-  $name: Background tint color
-  $description: WindhawkBlur tint color. Accepts `#RRGGBB`, `#AARRGGBB`, or {ThemeResource Name}. Default is {ThemeResource CardStrokeColorDefaultSolid}. Use {ThemeResource SystemBaseHighColor} if you want white color when Windows is in dark mode, or black in light mode.
-  $type: string
+  - TaskbarBackgroundTintColor: "{ThemeResource CardStrokeColorDefaultSolid}"
+    $name: Tint color
+    $description: |-
+      #RRGGBB or {ThemeResource Name}.
+      {ThemeResource SystemBaseHighColor} is white in dark mode and black in light mode.
+    #! $format: colorRgb
+    #! $showIf:
+    #!   BackgroundStyle: blur
 
-- TaskbarBackgroundTintSaturation: 200
-  $name: Background saturation
-  $description: WindhawkBlur saturation applied before tint. 0 = grayscale, 100 = normal, 200-500 = boosted saturation. Must be non-negative. Default is 200. Max is 500
-  $type: unsigned int
+  - TaskbarBackgroundLuminosity: 20
+    $name: Luminosity (%)
+    $description: Evens out the brightness behind the taskbar. Higher looks more solid, lower more like glass. Default is 20.
+    #! $min: 0
+    #! $max: 100
+    #! $format: slider
+    #! $showIf:
+    #!   BackgroundStyle: blur
 
-- TaskbarBackgroundInversion: 10
-  $name: Background inversion
-  $description: Inverts the blurred background behind the taskbar to enhance contrast. 0 = off, 100 = fully inverted. Default is 10
-  $type: unsigned int
+  - TaskbarBackgroundTintSaturation: 200
+    $name: Saturation (%)
+    $description: 0 is gray, 100 is unchanged, up to 500 is more colorful. Default is 200.
+    #! $min: 0
+    #! $max: 500
+    #! $format: slider
+    #! $showIf:
+    #!   BackgroundStyle: blur
 
-- TaskbarBackgroundFallbackColor: "{ThemeResource CardStrokeColorDefaultSolid}"
-  $name: Background fallback color
-  $description: Color used when transparency effects or energy saver disable blur, or when the custom blur background is disabled. Accepts `#RRGGBB`, `#AARRGGBB`, or {ThemeResource Name}. Default is {ThemeResource CardStrokeColorDefaultSolid}
-  $type: string
+  - TaskbarBackgroundInversion: 10
+    $name: Inversion (%)
+    $description: Inverts the colors behind the taskbar for more contrast. 0 is off, 100 shows the solid color instead. Default is 10.
+    #! $min: 0
+    #! $max: 100
+    #! $format: slider
+    #! $showIf:
+    #!   BackgroundStyle: blur
+  $name: Background
 
-- TaskbarBorderOpacity: 10
-  $name: Border opacity
-  $description: Set the opacity of the taskbar border, as well as the app dividers. Range 0-100. Default is 10
-  $type: unsigned int
+- Lines:
+  - TaskbarBorderThickness: 8
+    $name: Border thickness
+    $description: In tenths of a pixel, so 8 is 0.8. 0 is no border; the dividers stay. Default is 8.
+    #! $min: 0
+    #! $max: 100
+    #! $hideIf:
+    #!   Background.BackgroundStyle: none
 
-- TaskbarBorderColorHex: "#ffffff"
-  $name: Border color (HEX)
-  $description: Set the color of the taskbar border and app dividers, Hex color as `#RRGGBB`. Default is `#ffffff`
-  $type: string hex color
+  - TaskbarBorderColorHex: "#ffffff"
+    $name: Color
+    $description: "For the border and the dividers, as #RRGGBB."
+    #! $format: colorRgb
 
-- TaskbarBorderThickness: 8
-  $name: Taskbar border thickness scale (%)
-  $description: Set the scale of the taskbar border. Range 0-100. Default is 8
-  $type: unsigned int percentage
+  - TaskbarBorderOpacity: 10
+    $name: Opacity (%)
+    $description: For the border and the dividers. Default is 10.
+    #! $min: 0
+    #! $max: 100
+    #! $format: slider
 
-- AppsDividerThickness: 8
-  $name: Apps divider thickness scale (%)
-  $description: Set the thickness scale of the taskbar dividers. Range 0-100. Default is 8
-  $type: unsigned int percentage
+  - TrayAreaDivider: false
+    $name: Divider before the tray
+    $description: Default is off.
 
-- AppsDividerVerticalScale: 40
-  $name: Apps divider vertical scale (%)
-  $description: Set the vertical scale of the taskbar dividers. Range 0-100. Default is 40
-  $type: unsigned int percentage
+  - DividedAppNames: ""
+    $name: Apps with a divider
+    $description: |-
+      Names or parts of names, separated by a semicolon. Regular expressions work, and upper or lower case doesn't matter.
+      Example: Steam; Notepad\+\+; Settings
 
-- AppsDividerAlignment: ""
-  $name: Choose the side on which the app dividers should appear
-  $options:
-  - left: Left side
-  - right: Right side
+  - AppsDividerAlignment: right
+    $name: Side of the app's divider
+    $options:
+    - left: Left of the app
+    - right: Right of the app
 
-- DividedAppNames: ""
-  $name: App names for divider placement
-  $description: Type partial app names where you'd like a divider to appear. Use ; to separate multiple entries (e.g., Steam; Notepad\+\+; Settings). Case-insensitive and supports regex.
-  $type: string regex
+  - AppsDividerThickness: 8
+    $name: Divider thickness
+    $description: In tenths of a pixel, so 8 is 0.8. Default is 8.
+    #! $min: 0
+    #! $max: 100
 
-- TrayAreaDivider: false
-  $name: Tray area divider
-  $description: When enabled, the tray area will be separated by a divider. Default is off
-  $type: bool
+  - AppsDividerVerticalScale: 40
+    $name: Divider height (%)
+    $description: Share of the taskbar's height. Default is 40.
+    #! $min: 0
+    #! $max: 100
+    #! $format: slider
+  $name: Border and dividers
 
-- StyleTrayArea: false
-  $name: Modify the tray area appearance
-  $description: When enabled, the options for tray icon size will take effect. Default is off
-  $type: bool
+- Flyouts:
+  - MoveFlyoutStartMenu: true
+    $name: Start and Search open at the Start button
+    $description: So does the Start button's right-click menu. Default is on.
 
-- TrayIconSize: 15
-  $name: Tray icon size
-  $description: Set the width and height of tray icons. Minimum is 15. Default is 15
-  $type: unsigned int
+  - StartMenuOnActiveMonitor: true
+    $name: The Win key opens Start on the monitor in use
+    $description: The one with the window you are working in, or under the mouse when the desktop or a taskbar has focus. Off is always the main display. Default is on.
 
-- TrayButtonSize: 30
-  $name: Tray button size
-  $description: Set the size (width and height) of tray buttons. Minimum is 20. Default is 30
-  $type: unsigned int
+  - NotificationCenter: taskbar
+    $name: Notification Center opens
+    $options:
+    - taskbar: At the taskbar's right end
+    - primaryOnly: At the taskbar's right end, on the main display only
+    - windows: Where Windows puts it
 
-- MoveFlyoutStartMenu: true
-  $name: Move Start Menu with Taskbar
-  $description: When enabled, the Start and Search menus are moved to align with taskbar size and location. Default is on.
-  $type: bool
+  - MoveFlyoutControlCenter: true
+    $name: Quick Settings open at the taskbar's right end
+    $description: The panel with network, volume and battery. Default is on.
 
-- MoveFlyoutControlCenter: true
-  $name: Move Control Center with Taskbar
-  $description: When enabled, the Control Center is moved to align with taskbar size and location. Default is on.
-  $type: bool
+  - MoveTrayContextMenus: true
+    $name: Tray and clock menus open at the taskbar's right end
+    $description: The right-click menus of the clock, network, volume, battery and language. Default is on.
 
-- MoveFlyoutNotificationCenter: true
-  $name: Move Notification Center with Taskbar
-  $description: When enabled, the Notification Center is moved to align with taskbar size and location. Default is on.
-  $type: bool
+  - MoveFlyoutKeyboardLayout: true
+    $name: The keyboard layout list opens above the language indicator
+    $description: Above the tray on a monitor without the indicator. Default is on.
 
-- AlignFlyoutInner: true
-  $name: Align flyout windows to the inside of the taskbar
-  $description: When enabled, the flyout windows will be aligned within the bounds of the taskbar. When off, they will be 50% inside the taskbar bounds. Default is on.
-  $type: bool
+  - AlignFlyoutInner: true
+    $name: Keep flyouts inside the taskbar's ends
+    $description: Off centers Start and Search on the Start button, and Notification Center and Quick Settings on the taskbar's right end. Default is on.
+  $name: Start, flyouts and menus
 
-- NotificationCenterPrimaryOnly: false
-  $name: Notification Center on primary monitor only
-  $description: When enabled, the Notification Center (the clock/calendar popup) is only repositioned when opened on the primary monitor. On secondary monitors it appears at Windows' native default position. Only affects the Notification Center - Start Menu, Search and Control Center are unaffected. Default is off.
-  $type: bool
+- AutoHide:
+  - AutoHideShowUnderTaskbarOnly: true
+    $name: Comes back only from under the taskbar
+    $description: The mouse has to reach the screen edge under the taskbar. Off is anywhere along that edge. Default is on.
 
-- MoveFlyoutKeyboardLayout: true
-  $name: Move keyboard layout flyout with Taskbar
-  $description: When enabled, the keyboard layout flyout (opened by clicking the language indicator or pressing Win+Space) is centered above the language indicator on the taskbar instead of at the right edge of the screen. On a monitor whose taskbar has no language indicator it is centered above the tray instead. Default is on.
-  $type: bool
-
-- MoveTrayContextMenus: true
-  $name: Move tray icon menus with Taskbar
-  $description: When enabled, the right-click menus of the clock and the system tray icons (network, volume, battery, language) open at the right end of the taskbar, lined up with the Notification Center, instead of at the right edge of the screen. Default is on.
-  $type: bool
-
-- StartMenuOnActiveMonitor: true
-  $name: Open Start on the monitor in use
-  $description: When enabled, the Start menu opened with the Win key (or Ctrl+Esc) opens on the monitor of the window you are working in, or the one under the mouse when the desktop or a taskbar has focus, instead of always on the main display. A taskbar's Start button already opens it on that taskbar's monitor. Only monitors with a taskbar are used. Default is on.
-  $type: bool
-
-- AutoHideShowUnderTaskbarOnly: true
-  $name: Show an auto-hidden taskbar only from under it
-  $description: When the taskbar hides automatically, it comes back only when the mouse reaches the screen edge under the taskbar, instead of anywhere along that edge. The rest of the edge is left to the windows behind it. Default is on.
-  $type: bool
-
-- AutoHideOnlyWhenCovered: true
-  $name: Hide only when a window covers the taskbar
-  $description: For the mod "Taskbar auto-hide when maximized". When enabled, windows and notifications beside the taskbar no longer hide it, only those that touch it. Default is on.
-  $type: bool
+  - AutoHideOnlyWhenCovered: true
+    $name: Hides only when a window touches the taskbar
+    $description: For the mod "Taskbar auto-hide when maximized". Windows and notifications beside the taskbar no longer hide it. Default is on.
+  $name: Auto-hide
 
 - LogFlyoutPlacement: false
   $name: Log flyout placement to a file
-  $description: When enabled, a line is added to windhawk_popup_log.txt in %TEMP% each time the Start menu, Search, a flyout or a taskbar menu is placed, to help diagnose placement bugs. At 1 MB the file is renamed windhawk_popup_log.old.txt and a new one is started. Default is off.
-  $type: bool
+  $description: For finding placement bugs. Adds a line to windhawk_popup_log.txt in %TEMP% each time Start, Search, a flyout or a taskbar menu opens. Default is off.
