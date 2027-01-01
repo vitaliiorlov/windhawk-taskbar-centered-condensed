@@ -1726,7 +1726,8 @@ if (target == DwmTarget::StartMenu) {
   if (y != 0) {
     return original();
   }
-  // Fork addition: NotificationCenterPrimaryOnly. Bail out entirely on
+  // Fork addition: moved on the main display only (the primaryOnly option of
+  // the NotificationCenter setting). Bail out entirely on
   // non-primary monitors so Windows keeps its native placement there. This has
   // to be an early return -- folding it into the condition below would fall
   // into the else branch, which right-aligns to the taskbar root width.
@@ -2126,8 +2127,8 @@ void RestoreMenuPositions() {
 void LoadSettingsStartButtonPosition() {
     g_settings_startbuttonposition.otherSystemButtonsOnTheLeft =
         Wh_GetIntSetting(L"otherSystemButtonsOnTheLeft");
-    g_settings_startbuttonposition.startMenuOnTheLeft = Wh_GetIntSetting(L"MoveFlyoutStartMenu");
-g_settings_startbuttonposition.MoveFlyoutNotificationCenter = Wh_GetIntSetting(L"MoveFlyoutNotificationCenter");
+    g_settings_startbuttonposition.startMenuOnTheLeft = Wh_GetIntSetting(L"Flyouts.MoveFlyoutStartMenu");
+g_settings_startbuttonposition.MoveFlyoutNotificationCenter = !IsSettingOptionTai(L"Flyouts.NotificationCenter", L"windows");
     g_settings_startbuttonposition.searchMenuPositionInAllCases =
         Wh_GetIntSetting(L"searchMenuPositionInAllCases");
 }
