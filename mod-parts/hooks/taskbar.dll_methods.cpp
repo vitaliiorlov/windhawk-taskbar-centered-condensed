@@ -32,14 +32,28 @@ void WINAPI CSecondaryTray__AutoHide_Hook(void* pThis, bool param1) {
 static UINT g_shellHookMessageTai = 0;
 static bool TryCorrectShellHookMinRectMessageTai(UINT Msg, WPARAM wParam, LPARAM lParam);
 static void CutAutoHideRectToIslandTai(UINT Msg, WPARAM wParam, LPARAM lParam);
+static bool HandleTaskbarPassMessageTai(HWND taskbarWindow, UINT Msg, WPARAM wParam);
+static bool HandleAutoHideCollisionTai(HWND taskbarWindow, UINT Msg, WPARAM wParam);
 
 using TrayUI_WndProc_t = LRESULT(WINAPI*)(void* pThis, HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, bool* flag);
 TrayUI_WndProc_t TrayUI_WndProc_Original;
 LRESULT WINAPI TrayUI_WndProc_Hook(void* pThis, HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, bool* flag) {
   RecordTaskbarInvocationMonitorTai(hWnd, Msg);
+  // Fork addition: see HandleAutoHideCollisionTai.
+  if (HandleAutoHideCollisionTai(hWnd, Msg, wParam)) {
+    // Windows sets this to true for a message that is left to handle.
+    if (flag) {
+      *flag = false;
+    }
+    return 0;
+  }
   LRESULT ret = TrayUI_WndProc_Original
       ? TrayUI_WndProc_Original(pThis, hWnd, Msg, wParam, lParam, flag)
       : 0;
+  // Fork addition: see RequestTaskbarPassTai.
+  if (HandleTaskbarPassMessageTai(hWnd, Msg, wParam)) {
+    return ret;
+  }
   // Fork addition: see TaskbarIslandTai.
   CutAutoHideRectToIslandTai(Msg, wParam, lParam);
     if (TryCorrectShellHookMinRectMessageTai(Msg, wParam, lParam)) {
@@ -59,6 +73,10 @@ LRESULT WINAPI CSecondaryTray_v_WndProc_Hook(void* pThis, HWND hWnd, UINT Msg, W
   LRESULT ret = CSecondaryTray_v_WndProc_Original
       ? CSecondaryTray_v_WndProc_Original(pThis, hWnd, Msg, wParam, lParam)
       : 0;
+  // Fork addition: see RequestTaskbarPassTai.
+  if (HandleTaskbarPassMessageTai(hWnd, Msg, wParam)) {
+    return ret;
+  }
        if (TryCorrectShellHookMinRectMessageTai(Msg, wParam, lParam)) {
     return ret;
   }

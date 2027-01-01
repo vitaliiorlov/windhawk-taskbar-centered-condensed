@@ -384,6 +384,29 @@ See the [README](README.md) for installing and building.
     windows still hide it. Controlled by the `AutoHideOnlyWhenCovered`
     setting (on by default).
 
+31. **Closing an app no longer cuts off the island's ends.** When the
+    island got narrower, the taskbar window was cut to the new width at
+    once, while the background, the buttons and the tray were still gliding
+    there. So for a moment both ends were cut off square, with half of the
+    Start button at one end and part of the clock at the other. The cut now
+    waits until the island has finished shrinking. The buttons also start to
+    move together with the background instead of a moment later, and closing
+    a second app in the meantime no longer makes the island's ends jump.
+    Mostly with more than one taskbar, the island could also keep the closed
+    app's empty slot, or the Start button could stay cut, until something
+    else changed on the taskbar. The fork now checks the row of buttons
+    after each layout and follows any change.
+
+32. **The taskbar keeps hiding after a monitor drops out and comes back.**
+    Some monitors disconnect for a moment, for example while the screens are
+    off. When the main one came back, Windows could put two taskbars on it
+    for a moment. Only one bar can auto-hide at a screen edge, so Windows
+    said "A toolbar is already hidden on this side of your screen" and
+    switched auto-hide off, and the taskbar stayed on screen until Explorer
+    was restarted. The fork now gives the edge to the main taskbar, and
+    auto-hide stays on. If the edge belongs to another program's bar, Windows
+    still does what it did before.
+
 Everything else — the island auto-scaling, the WindhawkBlur engine, the
 Y-above-taskbar clamp and Notification-Center detection — is upstream's
 code, used as-is. Earlier versions of this fork carried their own
