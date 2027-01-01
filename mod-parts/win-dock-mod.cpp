@@ -3273,6 +3273,7 @@ struct ChildLayoutObservationTai {
   bool hasValidRect{false};
   bool hasValidRootRect{false};
   bool isStartButton{false};
+  bool isParked{false};
 };
 
 struct ChildrenLayoutMeasurementTai {
@@ -3327,6 +3328,7 @@ ChildrenLayoutMeasurementTai CaptureChildrenLayoutTai(
     // and the row measurement go through and judge by position themselves.
     const auto offset = observation.element.ActualOffset();
     if (std::isfinite(offset.x) && offset.x < -kLayoutToleranceDip) {
+      observation.isParked = true;
       measurement.visualChildCount--;
       measurement.parkedChildCount++;
     } else if (observation.className != L"Taskbar.AugmentedEntryPointButton") {
@@ -3382,6 +3384,13 @@ void RefreshChildrenLayoutMeasurementTai(
   for (auto& observation : measurement->children) {
     observation.hasValidRect = false;
     observation.hasValidRootRect = false;
+    // Fork addition: a button just parked can still have its place in the row
+    // here, by its transform, and then counted towards the row's width but not
+    // towards the virtual surface's. That left the background and the tray
+    // behind for a moment when two apps were closed right after each other.
+    if (observation.isParked) {
+      continue;
+    }
 
     try {
       auto transform =

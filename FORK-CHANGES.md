@@ -409,7 +409,9 @@ See the [README](README.md) for installing and building.
     Mostly with more than one taskbar, the island could also keep the closed
     app's empty slot, or the Start button could stay cut, until something
     else changed on the taskbar. The fork now checks the row of buttons
-    after each layout and follows any change.
+    after each layout and follows any change. Since 1.5.295 the background
+    and the clock also no longer start a moment after the buttons when two
+    apps are closed right after each other.
 
 33. **The taskbar keeps hiding after a monitor drops out and comes back.**
     Some monitors disconnect for a moment, for example while the screens are
