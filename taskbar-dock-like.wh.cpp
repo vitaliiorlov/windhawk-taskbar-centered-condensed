@@ -2,7 +2,7 @@
 // @id              taskbar-dock-like-vo
 // @name            TAI (taskbar as island) for Windows 11 - vo fork
 // @description     Centers and floats the taskbar as an animated dock. Fork changes are linked under Details.
-// @version         1.5.293-vo
+// @version         1.5.294-vo
 // @author          vitaliiorlov (fork of DarkionAvey)
 // @github          https://github.com/vitaliiorlov/windhawk-taskbar-centered-condensed
 // @include         explorer.exe
@@ -509,6 +509,27 @@ struct TaskbarChildStyleCache {
   uint64_t signature{0};
   bool valid{false};
 };
+// Fork addition: keeps a taskbar's clip wide until its island has shrunk.
+//
+// The clip (see UpdateTaskbarWindowRegion) is cut to the island's final
+// outline, and was as soon as a pass found that the island has to shrink. The
+// background, the buttons and the tray only start to glide there then, so both
+// ends of the island were cut off square for the length of the glide, with half
+// of the Start button at one end and of the clock at the other. Now the clip
+// covers the old outline and the new one until the glide is over.
+struct TaskbarClipHoldTai {
+  // The island's final span, and the clip's, in the pixels of the window's
+  // region. The clip's is the wider one while releaseMs is set.
+  int islandLeft = 0;
+  int islandRight = 0;
+  int clipLeft = 0;
+  int clipRight = 0;
+  // The window's width they belong to.
+  int windowWidth = 0;
+  // When the clip goes to the island's span, by DelayedApplyNowMs. 0 once it
+  // is there.
+  int64_t releaseMs = 0;
+};
 struct TaskbarState {
   std::recursive_mutex mutex;
   std::chrono::steady_clock::time_point lastApplyStyleTime{};
@@ -529,6 +550,7 @@ struct TaskbarState {
   // radius in DIPs, which the window's region bounds cannot show a change of.
   RECT lastRegionBox{};
   float lastRegionCorner{-1.0f};
+  TaskbarClipHoldTai clipHold;
   uintptr_t lastOverflowButtonIdentity{0};
   bool overflowButtonSuppressionKnown{false};
   bool overflowButtonSuppressed{false};
@@ -5303,13 +5325,27 @@ void WINAPI CSecondaryTray__AutoHide_Hook(void* pThis, bool param1) {
 static UINT g_shellHookMessageTai = 0;
 static bool TryCorrectShellHookMinRectMessageTai(UINT Msg, WPARAM wParam, LPARAM lParam);
 static void CutAutoHideRectToIslandTai(UINT Msg, WPARAM wParam, LPARAM lParam);
+static bool HandleTaskbarPassMessageTai(HWND taskbarWindow, UINT Msg, WPARAM wParam);
+static bool HandleAutoHideCollisionTai(HWND taskbarWindow, UINT Msg, WPARAM wParam);
 using TrayUI_WndProc_t = LRESULT(WINAPI*)(void* pThis, HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, bool* flag);
 TrayUI_WndProc_t TrayUI_WndProc_Original;
 LRESULT WINAPI TrayUI_WndProc_Hook(void* pThis, HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, bool* flag) {
   RecordTaskbarInvocationMonitorTai(hWnd, Msg);
+  // Fork addition: see HandleAutoHideCollisionTai.
+  if (HandleAutoHideCollisionTai(hWnd, Msg, wParam)) {
+    // Windows sets this to true for a message that is left to handle.
+    if (flag) {
+      *flag = false;
+    }
+    return 0;
+  }
   LRESULT ret = TrayUI_WndProc_Original
       ? TrayUI_WndProc_Original(pThis, hWnd, Msg, wParam, lParam, flag)
       : 0;
+  // Fork addition: see RequestTaskbarPassTai.
+  if (HandleTaskbarPassMessageTai(hWnd, Msg, wParam)) {
+    return ret;
+  }
   // Fork addition: see TaskbarIslandTai.
   CutAutoHideRectToIslandTai(Msg, wParam, lParam);
     if (TryCorrectShellHookMinRectMessageTai(Msg, wParam, lParam)) {
@@ -5329,6 +5365,10 @@ LRESULT WINAPI CSecondaryTray_v_WndProc_Hook(void* pThis, HWND hWnd, UINT Msg, W
   LRESULT ret = CSecondaryTray_v_WndProc_Original
       ? CSecondaryTray_v_WndProc_Original(pThis, hWnd, Msg, wParam, lParam)
       : 0;
+  // Fork addition: see RequestTaskbarPassTai.
+  if (HandleTaskbarPassMessageTai(hWnd, Msg, wParam)) {
+    return ret;
+  }
        if (TryCorrectShellHookMinRectMessageTai(Msg, wParam, lParam)) {
     return ret;
   }
@@ -8431,6 +8471,9 @@ std::mutex g_animation_followup_worker_thread_mutex;
 HANDLE g_animation_followup_worker_thread = nullptr;
 constexpr int kDefaultStyleDebounceDelayMs = 150;
 constexpr int kTaskbarIslandAnimationDurationMs = 250;
+// Fork addition: see TaskbarClipHoldTai. The glide starts a frame or two after
+// the pass that asks for it.
+constexpr int kTaskbarClipHoldMs = kTaskbarIslandAnimationDurationMs + 50;
 constexpr int kStartButtonAnchorStablePassesRequired = 2;
 constexpr double kTaskbarVirtualSurfaceMaxPhysicalWidth =
     static_cast<double>(std::numeric_limits<SHORT>::max()) / 2.0;
@@ -9689,6 +9732,189 @@ void RestoreTrayItemTransformsTai() {
   }
   g_trayItemTransformTrackersTai.reset();
 }
+// Fork addition: a pass on one taskbar that the mod asks for itself.
+//
+// ApplyStyle runs from the calls of Windows' that the mod hooks, and mostly at
+// most once in 200 ms on each taskbar. Two places need a pass at a time of their
+// own: TaskbarRowWatchTai when a taskbar's buttons have changed, and
+// TaskbarClipHoldTai when its clip can be cut. They send the taskbar's window a
+// message, posted or from a timer, which the window procedure hooks turn into a
+// pass. Neither holds a pointer into the mod, so one still on its way when the
+// mod is unloaded does nothing.
+constexpr UINT_PTR kTaskbarPassTimerIdTai = 0x54414950;
+static UINT GetTaskbarPassMessageTai() {
+  static const UINT message =
+      RegisterWindowMessageW(L"Windhawk_TaskbarPass_" WH_MOD_ID);
+  return message;
+}
+// The taskbar that asked for the pass now running.
+thread_local HWND g_taskbarPassWindowTai = nullptr;
+// To be called on the taskbar thread, which owns the window. A delayed request
+// replaces the one before it.
+static void RequestTaskbarPassTai(HWND taskbarWindow, int64_t delayMs) {
+  if (g_unloading || !taskbarWindow) {
+    return;
+  }
+  if (delayMs > 0) {
+    SetTimer(taskbarWindow, kTaskbarPassTimerIdTai, static_cast<UINT>(delayMs),
+             nullptr);
+  } else {
+    PostMessageW(taskbarWindow, GetTaskbarPassMessageTai(), 0, 0);
+  }
+}
+// From TrayUI_WndProc_Hook and CSecondaryTray_v_WndProc_Hook, for every
+// message, after it was handled.
+static bool HandleTaskbarPassMessageTai(HWND taskbarWindow,
+                                        UINT Msg,
+                                        WPARAM wParam) {
+  if (Msg == WM_TIMER && wParam == kTaskbarPassTimerIdTai) {
+    KillTimer(taskbarWindow, kTaskbarPassTimerIdTai);
+  } else if (Msg < 0xC000 || Msg != GetTaskbarPassMessageTai()) {
+    return false;
+  }
+  if (!g_unloading) {
+    g_taskbarPassWindowTai = taskbarWindow;
+    ApplySettingsFromTaskbarThread();
+    g_taskbarPassWindowTai = nullptr;
+  }
+  return true;
+}
+// On unload, on the taskbar thread.
+static void StopTaskbarPassTimersTai() {
+  EnumThreadWindows(
+      GetCurrentThreadId(),
+      [](HWND window, LPARAM) -> BOOL {
+        if (IsTaskbarWindowClassTai(window)) {
+          KillTimer(window, kTaskbarPassTimerIdTai);
+        }
+        return TRUE;
+      },
+      0);
+}
+// Fork addition: a pass as soon as a taskbar's row of buttons has changed.
+//
+// Windows takes a closed window's button out of the row about 200 ms after the
+// window closed, once its icon has slid out. Nothing that the mod hooks is
+// called then. The passes that follow a closing window
+// (QueueTaskbarAnimationFollowup) could be over by then, and each of them gets
+// only one taskbar past ApplyStyle's limit of one pass in 200 ms. So an island
+// could keep an empty slot where the button had been, or shrink while its
+// buttons stayed where they were, cut off at its end, until something else
+// brought a pass. XAML raises LayoutUpdated after each layout: the row is
+// compared with the one the last pass saw, and a change asks for a pass.
+struct TaskbarRowTai {
+  // The buttons, and the tray where it is among them (see
+  // GetTrayItemFrameTai).
+  int items = 0;
+  double width = 0.0;
+  // What Windows centres the row on: the virtual layout surface.
+  double surfaceWidth = 0.0;
+};
+struct TaskbarRowWatchTai {
+  // From the last pass.
+  HWND taskbarWindow = nullptr;
+  TaskbarRowTai row;
+  // When the pass was asked for that has not come yet, by DelayedApplyNowMs.
+  int64_t requestedMs = 0;
+  // See kTaskbarRowPassCostMsTai.
+  int64_t passesPaidMs = 0;
+  // The LayoutUpdated events so far.
+  uint64_t layouts = 0;
+  // See GetTaskbarRowSurfaceWidthTai: the surface width that the passes ask
+  // for, and since when.
+  double surfaceWidth = 0.0;
+  uint64_t surfaceLayouts = 0;
+  int64_t surfaceMs = 0;
+};
+// A row that never settles would bring a pass with every frame. So each pass
+// costs 100 ms, and with more than 6 s to pay off they come slower. That is
+// 60 passes in a row, but ten a second in the long run.
+constexpr int kTaskbarRowPassCostMsTai = 100;
+constexpr int kTaskbarRowPassDebtMsTai = 6000;
+constexpr int kTaskbarRowSlowPassMsTai = 200;
+// A request without a pass for this long is taken for lost.
+constexpr int kTaskbarRowPassTimeoutMsTai = 500;
+constexpr int kTaskbarSurfaceLayoutWaitMsTai = 300;
+static TaskbarRowTai MeasureTaskbarRowTai(FrameworkElement const& repeater) {
+  TaskbarRowTai row;
+  row.surfaceWidth = repeater.ActualWidth();
+  const int childrenCount = Media::VisualTreeHelper::GetChildrenCount(repeater);
+  for (int i = 0; i < childrenCount; i++) {
+    auto child = Media::VisualTreeHelper::GetChild(repeater, i)
+                     .try_as<FrameworkElement>();
+    if (!child) {
+      continue;
+    }
+    // Not the buttons kept off screen for reuse. See CaptureChildrenLayoutTai.
+    const auto offset = child.ActualOffset();
+    const double width = child.ActualWidth();
+    if (!std::isfinite(offset.x) || offset.x < -kLayoutToleranceDip ||
+        !std::isfinite(width) || width <= 0.0) {
+      continue;
+    }
+    row.items++;
+    row.width += width;
+  }
+  return row;
+}
+// From the repeater's LayoutUpdated event.
+static void CheckTaskbarRowTai(TaskbarRowWatchTai& watch,
+                               FrameworkElement const& repeater) {
+  watch.layouts++;
+  const int64_t nowMs = DelayedApplyNowMs();
+  // One request at a time: the pass it brings sees the latest row.
+  if (!watch.taskbarWindow || !g_initial_style_apply_completed ||
+      (watch.requestedMs &&
+       nowMs - watch.requestedMs < kTaskbarRowPassTimeoutMsTai)) {
+    return;
+  }
+  const TaskbarRowTai row = MeasureTaskbarRowTai(repeater);
+  if (row.items == watch.row.items &&
+      std::abs(row.width - watch.row.width) <= kLayoutToleranceDip &&
+      std::abs(row.surfaceWidth - watch.row.surfaceWidth) <=
+          kLayoutToleranceDip) {
+    return;
+  }
+  Wh_Log(L"[Row] %p: %d items %.2f wide on %.2f, the last pass saw %d items "
+         L"%.2f wide on %.2f",
+         watch.taskbarWindow, row.items, row.width, row.surfaceWidth,
+         watch.row.items, watch.row.width, watch.row.surfaceWidth);
+  watch.passesPaidMs =
+      std::max(watch.passesPaidMs, nowMs) + kTaskbarRowPassCostMsTai;
+  watch.requestedMs = nowMs;
+  RequestTaskbarPassTai(watch.taskbarWindow,
+                        watch.passesPaidMs - nowMs > kTaskbarRowPassDebtMsTai
+                            ? kTaskbarRowSlowPassMsTai
+                            : 0);
+}
+// The width that the row is going to be centred on. XAML lays the surface out
+// at the width a pass asks for (see ApplyVirtualTaskbarLayoutSurface) only
+// after the pass, and until then the repeater has its old width. Placed by that
+// one, the row kept its place in the pass that moved the island, and followed
+// in a later pass, if one came.
+static double GetTaskbarRowSurfaceWidthTai(TaskbarRowWatchTai* watch,
+                                           double requestedWidth,
+                                           double actualWidth) {
+  if (!watch) {
+    return actualWidth;
+  }
+  const int64_t nowMs = DelayedApplyNowMs();
+  if (std::abs(watch->surfaceWidth - requestedWidth) > kLayoutToleranceDip) {
+    watch->surfaceWidth = requestedWidth;
+    watch->surfaceLayouts = watch->layouts;
+    watch->surfaceMs = nowMs;
+  }
+  // XAML rounds the width to whole pixels.
+  if (std::abs(actualWidth - requestedWidth) <= 1.0) {
+    return actualWidth;
+  }
+  // If a layout did not bring the width asked for, it is not coming. The event
+  // may have been for another taskbar's layout, though, so wait a little.
+  const bool notComing =
+      watch->layouts != watch->surfaceLayouts &&
+      nowMs - watch->surfaceMs >= kTaskbarSurfaceLayoutWaitMsTai;
+  return notComing ? actualWidth : requestedWidth;
+}
 // Fork addition. Since Windows' newer taskbar layout (see GetTrayItemFrameTai)
 // a task button often comes back after a virtual desktop switch without its
 // icon: the button, its Icon element and the element's size are all there,
@@ -9749,6 +9975,8 @@ struct TaskButtonIconTrackerTai {
   uint64_t pass{0};
   // Keyed by the Icon element's ABI pointer.
   std::unordered_map<void*, TaskButtonIconStateTai> icons;
+  // Served by the same LayoutUpdated handler.
+  TaskbarRowWatchTai rowWatch;
 };
 // Only accessed from the taskbar thread, which is also where it's released on
 // unload, rather than by a destructor at process exit.
@@ -10187,6 +10415,14 @@ void TrackTaskButtonIconsTai(FrameworkElement const& repeater) {
         }
         try {
           if (auto repeater = trackerPtr->repeater.get()) {
+            CheckTaskbarRowTai(trackerPtr->rowWatch, repeater);
+          }
+        } catch (...) {
+          HRESULT hr = winrt::to_hresult();
+          Wh_Log(L"[Row] LayoutUpdated error %08X", hr);
+        }
+        try {
+          if (auto repeater = trackerPtr->repeater.get()) {
             ScanTaskButtonIconsTai(*trackerPtr, repeater);
           }
         } catch (...) {
@@ -10195,6 +10431,17 @@ void TrackTaskButtonIconsTai(FrameworkElement const& repeater) {
         }
       });
   Wh_Log(L"[IconRefresh] watching TaskbarFrameRepeater");
+}
+// Null for a repeater that TrackTaskButtonIconsTai doesn't watch.
+TaskbarRowWatchTai* FindTaskbarRowWatchTai(FrameworkElement const& repeater) {
+  if (g_taskButtonIconTrackersTai && repeater) {
+    for (auto& tracker : *g_taskButtonIconTrackersTai) {
+      if (tracker.repeater.get() == repeater) {
+        return &tracker.rowWatch;
+      }
+    }
+  }
+  return nullptr;
 }
 // Gives every hidden icon of the repeater back, also on the buttons it keeps
 // off screen for reuse, which the scan doesn't visit.
@@ -11906,6 +12153,131 @@ static void CutAutoHideRectToIslandTai(UINT Msg, WPARAM wParam, LPARAM lParam) {
     return;
   }
 }
+// Fork addition: Windows switched its auto-hide off when a monitor dropped out
+// and came back, and the taskbar then stayed on screen until Explorer was
+// restarted.
+//
+// A screen edge belongs to the first auto-hide bar that claims it. When the
+// main monitor comes back, Windows can set up a second taskbar on it before the
+// main one has moved there, and the main one then finds its edge taken. It
+// posts itself a message (TrayUI::_AutoHideCollision), and that one switches
+// auto-hide off and shows "A toolbar is already hidden on this side of your
+// screen".
+//
+// If it is one of Windows' own taskbars that has the edge, the main one now
+// gets it, and the message is dropped. If it is a bar of another program,
+// Windows gets the message.
+constexpr UINT kAutoHideCollisionMessageTai = WM_USER + 0x153;
+static bool SetAutoHideEdgeTai(HWND taskbarWindow,
+                               HMONITOR monitor,
+                               UINT edge,
+                               bool claim) {
+  MONITORINFO monitorInfo{.cbSize = sizeof(MONITORINFO)};
+  if (!GetMonitorInfoW(monitor, &monitorInfo)) {
+    return false;
+  }
+  APPBARDATA bar{};
+  bar.cbSize = sizeof(bar);
+  bar.hWnd = taskbarWindow;
+  bar.uEdge = edge;
+  bar.rc = monitorInfo.rcMonitor;
+  bar.lParam = claim;
+  return SHAppBarMessage(ABM_SETAUTOHIDEBAREX, &bar) != 0;
+}
+// True if the edge was free, or the taskbar had it already.
+//
+// A claim for an edge that the window has makes ABM_GETAUTOHIDEBAREX say that
+// no window has it, until the next new claim. Maximized apps ask that, to leave
+// a hidden bar's edge free. So the edge is given up and claimed again.
+static bool ClaimAutoHideEdgeTai(HWND taskbarWindow,
+                                 HMONITOR monitor,
+                                 UINT edge) {
+  return SetAutoHideEdgeTai(taskbarWindow, monitor, edge, true) &&
+         SetAutoHideEdgeTai(taskbarWindow, monitor, edge, false) &&
+         SetAutoHideEdgeTai(taskbarWindow, monitor, edge, true);
+}
+// False if a bar of another program has the main taskbar's edge.
+static bool TakeAutoHideEdgeTai(HWND mainTaskbarWindow) {
+  APPBARDATA position{};
+  position.cbSize = sizeof(position);
+  SHAppBarMessage(ABM_GETTASKBARPOS, &position);
+  const UINT edge = position.uEdge;
+  const HMONITOR monitor = GetTaskbarMonitorTai(mainTaskbarWindow);
+  if (ClaimAutoHideEdgeTai(mainTaskbarWindow, monitor, edge)) {
+    return true;
+  }
+  // All of Windows' taskbars are on this thread.
+  std::vector<HWND> taskbarWindows;
+  EnumThreadWindows(
+      GetCurrentThreadId(),
+      [](HWND window, LPARAM lParam) -> BOOL {
+        if (IsTaskbarWindowClassTai(window)) {
+          reinterpret_cast<std::vector<HWND>*>(lParam)->push_back(window);
+        }
+        return TRUE;
+      },
+      reinterpret_cast<LPARAM>(&taskbarWindows));
+  for (HWND window : taskbarWindows) {
+    // The edge is taken, so only the window that has it can claim it.
+    if (!ClaimAutoHideEdgeTai(window, monitor, edge)) {
+      continue;
+    }
+    SetAutoHideEdgeTai(window, monitor, edge, false);
+    ClaimAutoHideEdgeTai(mainTaskbarWindow, monitor, edge);
+    // Windows doesn't do this when it moves the window to its own monitor.
+    const HMONITOR ownMonitor = GetTaskbarMonitorTai(window);
+    if (ownMonitor != monitor) {
+      ClaimAutoHideEdgeTai(window, ownMonitor, edge);
+    }
+    return true;
+  }
+  return false;
+}
+// From TrayUI_WndProc_Hook, for every message, before Windows handles it. True
+// if Windows is not to.
+static bool HandleAutoHideCollisionTai(HWND taskbarWindow,
+                                       UINT Msg,
+                                       WPARAM wParam) {
+  // wParam is whether auto-hide was on. If not, it was being switched on.
+  if (Msg != kAutoHideCollisionMessageTai || !wParam || g_unloading) {
+    return false;
+  }
+  // An earlier message may have switched it off.
+  APPBARDATA state{};
+  state.cbSize = sizeof(state);
+  if (!(SHAppBarMessage(ABM_GETSTATE, &state) & ABS_AUTOHIDE)) {
+    return false;
+  }
+  const bool taken = TakeAutoHideEdgeTai(taskbarWindow);
+  Wh_Log(L"[AutoHide] %p: another bar had its edge, %s", taskbarWindow,
+         taken ? L"taken back" : L"and it isn't Windows' own");
+  return taken;
+}
+// The clip for an island that now spans left to right. See TaskbarClipHoldTai.
+static void UpdateTaskbarClipHoldTai(TaskbarClipHoldTai& hold,
+                                     int left,
+                                     int right,
+                                     int windowWidth,
+                                     int64_t nowMs) {
+  if (hold.clipRight <= hold.clipLeft || hold.windowWidth != windowWidth) {
+    // The first clip, or the taskbar is on a monitor of another width now.
+    hold = {left, right, left, right, windowWidth, 0};
+    return;
+  }
+  if (left != hold.islandLeft || right != hold.islandRight) {
+    hold.islandLeft = left;
+    hold.islandRight = right;
+    hold.clipLeft = std::min(hold.clipLeft, left);
+    hold.clipRight = std::max(hold.clipRight, right);
+    hold.releaseMs = nowMs + kTaskbarClipHoldMs;
+  }
+  if (nowMs >= hold.releaseMs ||
+      (hold.clipLeft == left && hold.clipRight == right)) {
+    hold.clipLeft = left;
+    hold.clipRight = right;
+    hold.releaseMs = 0;
+  }
+}
 // regionBox holds the bounds of the region this function last set, which is
 // how a region of Windows' is told apart from the mod's. force re-applies a
 // region the window already has the bounds of, for when only its corner
@@ -11916,7 +12288,8 @@ bool UpdateTaskbarWindowRegion(HWND taskbarWindow,
                                float cornerRadiusDip,
                                float rasterizationScale,
                                bool force,
-                               RECT* regionBox) {
+                               RECT* regionBox,
+                               TaskbarClipHoldTai* clipHold) {
   RECT wnd{};
   if (!taskbarWindow || !GetWindowRect(taskbarWindow, &wnd)) {
     return false;
@@ -11943,8 +12316,19 @@ bool UpdateTaskbarWindowRegion(HWND taskbarWindow,
   // Fork addition: see TaskbarIslandTai.
   if (x2 - x1 >= 10) {
     RecordTaskbarIslandTai(taskbarWindow, x1, x2, wndW);
+    // Fork addition: see TaskbarClipHoldTai. From here on, x1 and x2 are the
+    // clip's. The region of a taskbar off its monitor is cut to them as well,
+    // since it may be sliding out or in while its island shrinks.
+    const int64_t nowMs = DelayedApplyNowMs();
+    UpdateTaskbarClipHoldTai(*clipHold, x1, x2, wndW, nowMs);
+    if (clipHold->releaseMs) {
+      RequestTaskbarPassTai(taskbarWindow, clipHold->releaseMs - nowMs);
+    }
+    x1 = clipHold->clipLeft;
+    x2 = clipHold->clipRight;
   } else {
     ForgetTaskbarIslandTai(taskbarWindow);
+    *clipHold = {};
   }
   // Fork addition: see TaskbarRevealZoneTai. Too small an island is not used,
   // as for the clip below.
@@ -11995,6 +12379,8 @@ bool UpdateTaskbarWindowRegion(HWND taskbarWindow,
   if (cr < 0) cr = 0;
   if (cr * 2 > x2 - x1) cr = (x2 - x1) / 2;
   if (cr * 2 > wndH) cr = wndH / 2;
+  Wh_Log(L"[Clip] %p: %d to %d, for the island at %d to %d", taskbarWindow, x1,
+         x2, clipHold->islandLeft, clipHold->islandRight);
   HRGN hRgn = (cr > 0) ? CreateRoundRectRgn(x1, 0, x2 + 1, wndH + 1,
                                             cr * 2, cr * 2)
                        : CreateRectRgn(x1, 0, x2, wndH);
@@ -13320,8 +13706,12 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
       ArmStyleFollowupPasses(hTaskbarWnd, true);
     }
   }
+  // Fork addition: see RequestTaskbarPassTai.
+  const bool passRequested =
+      g_taskbarPassWindowTai &&
+      g_taskbarPassWindowTai == g_applyStyleTaskbarWindowTai;
   auto now = std::chrono::steady_clock::now();
-  if (!forceStyleApply && !g_unloading && now - state.lastApplyStyleTime < std::chrono::milliseconds(200)) {
+  if (!forceStyleApply && !passRequested && !g_unloading && now - state.lastApplyStyleTime < std::chrono::milliseconds(200)) {
     return true;
   }
   state.lastApplyStyleTime = now;
@@ -13338,6 +13728,13 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
   // Fork addition: see TaskButtonIconStateTai.
   if (!g_unloading) {
     TrackTaskButtonIconsTai(taskbarFrameRepeater);
+  }
+  // Fork addition: see TaskbarRowWatchTai.
+  TaskbarRowWatchTai* rowWatch =
+      g_unloading ? nullptr : FindTaskbarRowWatchTai(taskbarFrameRepeater);
+  if (rowWatch) {
+    rowWatch->taskbarWindow = g_applyStyleTaskbarWindowTai;
+    rowWatch->requestedMs = 0;
   }
   // Fork addition: see GetTrayItemFrameTai. With the newer layout the tray is
   // an item of TaskbarFrameRepeater, trayItem below.
@@ -13475,6 +13872,12 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
   const double taskbarLayoutSurfaceWidth = useVirtualTaskbarSurface
       ? std::max(rootWidth, taskbarFrameRepeater.ActualWidth())
       : rootWidth;
+  // Fork addition: where the row is going to be, while the positions measured
+  // below are still those of taskbarLayoutSurfaceWidth.
+  const double taskbarRowSurfaceWidth = useVirtualTaskbarSurface
+      ? GetTaskbarRowSurfaceWidthTai(rowWatch, taskbarVirtualSurfaceWidth,
+                                     taskbarLayoutSurfaceWidth)
+      : rootWidth;
   int childrenCountTaskbar = 0;
   double taskbarLeftEdge = 0.0;
   double taskbarRightEdge = 0.0;
@@ -13494,6 +13897,10 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
       &taskbarChildrenMeasurement,
       &state.taskbarChildStyleCache,
       childStyleGeneration);
+  // Fork addition: see TaskbarRowWatchTai.
+  if (rowWatch) {
+    rowWatch->row = MeasureTaskbarRowTai(taskbarFrameRepeater);
+  }
   const double childrenWidthTaskbarDbl =
       taskbarChildrenMeasurement.totalWidth;
   childrenCountTaskbar = taskbarChildrenMeasurement.validChildrenCount;
@@ -13785,7 +14192,7 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
     state.startButtonAnchorStablePasses = 0;
   }
   const double predictedCenteredTaskbarLeft =
-      (taskbarLayoutSurfaceWidth - static_cast<double>(childrenWidthTaskbar)) / 2.0;
+      (taskbarRowSurfaceWidth - static_cast<double>(childrenWidthTaskbar)) / 2.0;
   const double taskbarEdgeClampTolerance =
       std::max<double>(visualOffsetTolerance,
                        static_cast<double>(g_settings.userDefinedTaskbarButtonSize) * 0.25);
@@ -13918,6 +14325,7 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
         SetOwnTaskbarWindowRegionTai(taskbarWindow, nullptr);
       }
       SetRectEmpty(&state.lastRegionBox);
+      state.clipHold = {};
     } else {
       const float regionCorner =
           g_settings.userDefinedTaskbarCornerRadius * targetTaskbarIslandScale;
@@ -13927,7 +14335,7 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
               taskbarWindow, scaledBackgroundLeftScreen,
               scaledBackgroundRightScreen - scaledBackgroundLeftScreen,
               regionCorner, rasterizationScale, regionCornerChanged,
-              &state.lastRegionBox)) {
+              &state.lastRegionBox, &state.clipHold)) {
         state.lastRegionCorner = regionCorner;
       }
     }
@@ -13954,11 +14362,11 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
   }
   signed int userDefinedTaskbarOffsetY = (g_settings.userDefinedFlatTaskbarBottomCorners || g_settings.userDefinedFullWidthTaskbarBackground) ? 0 : g_settings.userDefinedTaskbarOffsetY;
   if (ShouldLogTaskbarGeometry(isOverflowing || taskbarLayoutIsEdgeClamped || taskbarLayoutIsTrayConstrained || useStableStartButtonAnchor || targetTaskbarIslandScale < 0.999f || forceStyleApply || invalidateDimensionsThisPass)) {
-    Wh_Log(L"[TBGEOM] virtualSurface=%d virtualWidth=%.2f actualRepeaterWidth=%.2f layoutSurfaceWidth=%.2f overflowSuppressed=%d parkedButtons=%d",
+    Wh_Log(L"[TBGEOM] virtualSurface=%d virtualWidth=%.2f actualRepeaterWidth=%.2f rowSurfaceWidth=%.2f overflowSuppressed=%d parkedButtons=%d",
            useVirtualTaskbarSurface ? 1 : 0,
            taskbarVirtualSurfaceWidth,
            taskbarFrameRepeater.ActualWidth(),
-           taskbarLayoutSurfaceWidth,
+           taskbarRowSurfaceWidth,
            (overflowButton && useVirtualTaskbarSurface) ? 1 : 0,
            taskbarChildrenMeasurement.parkedChildCount);
     Wh_Log(L"[TBGEOM] scale target=%.4f centerX=%.2f rawBg=[%.2f..%.2f] scaledBg=[%.2f..%.2f]",
@@ -14365,35 +14773,52 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
                 animationStartOffsetY = snapPx(state.lastTargetOffsetY);
               }
             }
-            backgroundResources.clipGeometry.StopAnimation(L"Size");
-            backgroundResources.clipGeometry.StopAnimation(L"Offset");
-            backgroundResources.borderVisual.StopAnimation(L"Size");
-            backgroundResources.borderVisual.StopAnimation(L"Offset");
-            backgroundResources.borderGeometry.StopAnimation(L"Size");
+            // Fork addition: a glide still under way goes on from where it is,
+            // as those of the buttons and the tray do. Only the compositor
+            // knows where that is. The estimate above is off by up to a
+            // quarter of the way, and when a second window closed during the
+            // first one's glide, the island's ends jumped by that much.
+            const bool continueFromCurrentValues =
+                canContinueRunningBackgroundAnimation &&
+                !createdBackgroundResources && !backgroundStyleChanged &&
+                !g_settings.userDefinedFullWidthTaskbarBackground;
+            if (!continueFromCurrentValues) {
+              backgroundResources.clipGeometry.StopAnimation(L"Size");
+              backgroundResources.clipGeometry.StopAnimation(L"Offset");
+              backgroundResources.borderVisual.StopAnimation(L"Size");
+              backgroundResources.borderVisual.StopAnimation(L"Offset");
+              backgroundResources.borderGeometry.StopAnimation(L"Size");
+            }
             if (!g_settings.userDefinedFullWidthTaskbarBackground) {
-              backgroundResources.clipGeometry.Size(
-                  {animationStartWidth, clipHeight});
-              backgroundResources.borderVisual.Size(
-                  {animationStartWidth, clipHeight});
-              backgroundResources.borderGeometry.Size({
-                  std::max(
-                      0.0f,
-                      animationStartWidth -
-                          userDefinedTaskbarBorderThicknessFloat),
-                  std::max(
-                      0.0f,
-                      clipHeight - userDefinedTaskbarBorderThicknessFloat)});
-              backgroundResources.clipGeometry.Offset(
-                  {animationStartOffsetX, animationStartOffsetY});
-              backgroundResources.borderVisual.Offset(
-                  {animationStartOffsetX, animationStartOffsetY, 0.0f});
+              if (!continueFromCurrentValues) {
+                backgroundResources.clipGeometry.Size(
+                    {animationStartWidth, clipHeight});
+                backgroundResources.borderVisual.Size(
+                    {animationStartWidth, clipHeight});
+                backgroundResources.borderGeometry.Size({
+                    std::max(
+                        0.0f,
+                        animationStartWidth -
+                            userDefinedTaskbarBorderThicknessFloat),
+                    std::max(
+                        0.0f,
+                        clipHeight - userDefinedTaskbarBorderThicknessFloat)});
+                backgroundResources.clipGeometry.Offset(
+                    {animationStartOffsetX, animationStartOffsetY});
+                backgroundResources.borderVisual.Offset(
+                    {animationStartOffsetX, animationStartOffsetY, 0.0f});
+              }
               auto sizeAnimationRect = compositorTaskBackground.CreateVector2KeyFrameAnimation();
               ConfigureTaskbarIslandAnimation(sizeAnimationRect);
-              sizeAnimationRect.InsertKeyFrame(0.0f, {animationStartWidth, clipHeight});
+              if (!continueFromCurrentValues) {
+                sizeAnimationRect.InsertKeyFrame(0.0f, {animationStartWidth, clipHeight});
+              }
               InsertTaskbarIslandKeyFrame(sizeAnimationRect, 1.0f, winrt::Windows::Foundation::Numerics::float2{targetWidthRect, clipHeight});
               auto sizeAnimationBorderGeometry = compositorTaskBackground.CreateVector2KeyFrameAnimation();
               ConfigureTaskbarIslandAnimation(sizeAnimationBorderGeometry);
-              sizeAnimationBorderGeometry.InsertKeyFrame(0.0f, {animationStartWidth - userDefinedTaskbarBorderThicknessFloat, clipHeight - userDefinedTaskbarBorderThicknessFloat});
+              if (!continueFromCurrentValues) {
+                sizeAnimationBorderGeometry.InsertKeyFrame(0.0f, {animationStartWidth - userDefinedTaskbarBorderThicknessFloat, clipHeight - userDefinedTaskbarBorderThicknessFloat});
+              }
               InsertTaskbarIslandKeyFrame(sizeAnimationBorderGeometry, 1.0f, winrt::Windows::Foundation::Numerics::float2{targetWidthRect - userDefinedTaskbarBorderThicknessFloat, clipHeight - userDefinedTaskbarBorderThicknessFloat});
               backgroundResources.clipGeometry.StartAnimation(
                   L"Size",
@@ -14406,11 +14831,15 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
                   sizeAnimationBorderGeometry);
               auto offsetAnimationRect = compositorTaskBackground.CreateVector2KeyFrameAnimation();
               ConfigureTaskbarIslandAnimation(offsetAnimationRect);
-              offsetAnimationRect.InsertKeyFrame(0.0f, {animationStartOffsetX, animationStartOffsetY});
+              if (!continueFromCurrentValues) {
+                offsetAnimationRect.InsertKeyFrame(0.0f, {animationStartOffsetX, animationStartOffsetY});
+              }
               InsertTaskbarIslandKeyFrame(offsetAnimationRect, 1.0f, winrt::Windows::Foundation::Numerics::float2{offsetXRect, newOffsetYRect});
               auto offsetAnimationRect3V = compositorTaskBackground.CreateVector3KeyFrameAnimation();
               ConfigureTaskbarIslandAnimation(offsetAnimationRect3V);
-              offsetAnimationRect3V.InsertKeyFrame(0.0f, {animationStartOffsetX, animationStartOffsetY, 0.0f});
+              if (!continueFromCurrentValues) {
+                offsetAnimationRect3V.InsertKeyFrame(0.0f, {animationStartOffsetX, animationStartOffsetY, 0.0f});
+              }
               InsertTaskbarIslandKeyFrame(offsetAnimationRect3V, 1.0f, winrt::Windows::Foundation::Numerics::float3{offsetXRect, newOffsetYRect, 0.0f});
               backgroundResources.clipGeometry.StartAnimation(
                   L"Offset",
@@ -14889,6 +15318,8 @@ void Wh_ModBeforeUninit() {
         hTaskbarWnd,
         [](void*) {
           ApplySettingsFromTaskbarThread();
+          // Fork addition: see RequestTaskbarPassTai.
+          StopTaskbarPassTimersTai();
           RestoreTrayItemTransformsTai();
           RestoreTaskButtonIconsTai();
           RestoreBackgroundFillOriginalsTai();

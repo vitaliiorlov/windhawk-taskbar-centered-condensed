@@ -196,6 +196,27 @@ struct TaskbarChildStyleCache {
   uint64_t signature{0};
   bool valid{false};
 };
+// Fork addition: keeps a taskbar's clip wide until its island has shrunk.
+//
+// The clip (see UpdateTaskbarWindowRegion) is cut to the island's final
+// outline, and was as soon as a pass found that the island has to shrink. The
+// background, the buttons and the tray only start to glide there then, so both
+// ends of the island were cut off square for the length of the glide, with half
+// of the Start button at one end and of the clock at the other. Now the clip
+// covers the old outline and the new one until the glide is over.
+struct TaskbarClipHoldTai {
+  // The island's final span, and the clip's, in the pixels of the window's
+  // region. The clip's is the wider one while releaseMs is set.
+  int islandLeft = 0;
+  int islandRight = 0;
+  int clipLeft = 0;
+  int clipRight = 0;
+  // The window's width they belong to.
+  int windowWidth = 0;
+  // When the clip goes to the island's span, by DelayedApplyNowMs. 0 once it
+  // is there.
+  int64_t releaseMs = 0;
+};
 struct TaskbarState {
   std::recursive_mutex mutex;
   std::chrono::steady_clock::time_point lastApplyStyleTime{};
@@ -216,6 +237,7 @@ struct TaskbarState {
   // radius in DIPs, which the window's region bounds cannot show a change of.
   RECT lastRegionBox{};
   float lastRegionCorner{-1.0f};
+  TaskbarClipHoldTai clipHold;
   uintptr_t lastOverflowButtonIdentity{0};
   bool overflowButtonSuppressionKnown{false};
   bool overflowButtonSuppressed{false};
