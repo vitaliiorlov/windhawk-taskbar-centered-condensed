@@ -52,7 +52,7 @@ bool g_inSystemTrayController_UpdateFrameSize;
 bool g_taskbarButtonWidthCustomized;
 constexpr int kDefaultTaskbarHeight = 74;
 constexpr int kDefaultTaskbarIconSize = 42;
-constexpr int kDefaultTaskbarButtonSize = 74;
+constexpr int kDefaultTaskbarButtonSize = 72;
 constexpr int kDefaultTaskbarOffsetY = 6;
 constexpr int kSystemSmallTaskbarIconSize = 16;
 constexpr int kSystemMediumTaskbarIconSize = 24;
@@ -109,6 +109,15 @@ int ReadPositiveIntSettingOrDefault(const wchar_t* key, int defaultValue) {
     int value = Wh_GetIntSetting(key);
     return value > 0 ? value : defaultValue;
 }
+// Fork addition: whether a setting with a list of options is set to this one.
+bool IsSettingOptionTai(const wchar_t* key, const wchar_t* option) {
+    const wchar_t* value = Wh_GetStringSetting(key);
+    const bool chosen = value && _wcsicmp(value, option) == 0;
+    if (value) {
+        Wh_FreeStringSetting(value);
+    }
+    return chosen;
+}
 int GetMaxTaskbarIconSizeForLayout(int taskbarHeight, int taskbarButtonSize) {
     int maxIconSize = std::min(kMaxTaskbarIconSize, std::min(taskbarHeight, taskbarButtonSize));
     return std::max(kMinTaskbarIconSize, maxIconSize);
@@ -128,9 +137,9 @@ struct ModSettings {
   unsigned int userDefinedTaskbarOffsetY;
   unsigned int userDefinedTaskbarHeight;
   unsigned int userDefinedTaskbarIconSize;
-  unsigned int userDefinedTrayIconSize;
+  unsigned int userDefinedTrayIconSize;  // 0: Windows' own
   unsigned int userDefinedTaskbarButtonSize;
-  unsigned int userDefinedTrayButtonSize;
+  unsigned int userDefinedTrayButtonSize;  // 0: Windows' own
   float userDefinedTaskbarCornerRadius;
   unsigned int userDefinedTaskButtonCornerRadius;
   bool userDefinedFlatTaskbarBottomCorners;
@@ -148,7 +157,6 @@ struct ModSettings {
   bool userDefinedCenterTaskItems;
   int userDefinedTaskbarWidthPercent;
   bool userDefinedIgnoreShowDesktopButton;
-  bool userDefinedStyleTrayArea;
   bool userDefinedTrayAreaDivider;
   unsigned int borderColorR, borderColorG, borderColorB;
   std::vector<std::wregex> compiledDividedAppPatterns;
@@ -3263,13 +3271,13 @@ TryCorrectShellHookMinRectMessageTai(Msg, wParam, lParam);
 }
 void LoadSettingsTBIconSize() {
     const int requestedHeight =
-        ReadPositiveIntSettingOrDefault(L"TaskbarHeight", kDefaultTaskbarHeight);
+        ReadPositiveIntSettingOrDefault(L"Size.TaskbarHeight", kDefaultTaskbarHeight);
     int taskbarHeight = ClampInt(abs(requestedHeight), kMinTaskbarHeight, kMaxTaskbarHeight);
     const int taskbarOffsetY =
-        std::max(0, Wh_GetIntSetting(L"TaskbarOffsetY"));
+        std::max(0, Wh_GetIntSetting(L"Size.TaskbarOffsetY"));
     const int heightExpansion =
-        ((Wh_GetIntSetting(L"FlatTaskbarBottomCorners") ||
-          Wh_GetIntSetting(L"FullWidthTaskbarBackground"))
+        ((IsSettingOptionTai(L"Size.TaskbarStyle", L"docked") ||
+          IsSettingOptionTai(L"Size.TaskbarStyle", L"fullWidth"))
              ? 0
              : (taskbarOffsetY * 2));
     g_settings_tbiconsize.taskbarHeight = ClampInt(
@@ -3277,13 +3285,13 @@ void LoadSettingsTBIconSize() {
         kMinTaskbarHeight,
         kMaxTaskbarHeight + (kDefaultTaskbarOffsetY * 2));
     const int requestedButtonSize =
-        ReadPositiveIntSettingOrDefault(L"TaskbarButtonSize", kDefaultTaskbarButtonSize);
+        ReadPositiveIntSettingOrDefault(L"Buttons.TaskbarButtonSize", kDefaultTaskbarButtonSize);
     const int taskbarButtonSize =
         ClampInt(abs(requestedButtonSize), kMinTaskbarButtonSize, kMaxTaskbarButtonSize);
     g_settings_tbiconsize.taskbarButtonWidth = taskbarButtonSize;
     g_settings_tbiconsize.taskbarButtonWidthSmall = taskbarButtonSize;
     const int requestedIconSize =
-        ReadPositiveIntSettingOrDefault(L"TaskbarIconSize", kDefaultTaskbarIconSize);
+        ReadPositiveIntSettingOrDefault(L"Buttons.TaskbarIconSize", kDefaultTaskbarIconSize);
     const int maxIconSize =
         GetMaxTaskbarIconSizeForLayout(g_settings_tbiconsize.taskbarHeight, taskbarButtonSize);
     g_settings_tbiconsize.iconSize = ClampInt(abs(requestedIconSize), kMinTaskbarIconSize, maxIconSize);

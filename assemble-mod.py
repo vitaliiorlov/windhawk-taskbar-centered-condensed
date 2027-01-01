@@ -3,43 +3,103 @@ import os
 import re
 from pathlib import Path
 
-TYPE_MAP = {
-    "signed int": "Integer (whole number)",
-    "int": "Integer (whole number)",
-    "unsigned int": "Non-negative integer",
-    "float": "Decimal number",
-    "double": "Decimal number",
-    "string": "Text",
-    "bool": "Boolean (true/false)"
-}
+# A line of mod-settings.yml: `- Key: value` or `$name: value`.
+SETTINGS_LINE = re.compile(r'(- |\$)(\w+):(?: (.*))?')
 
 
-def generate_options_table(mod_settings_contents):
-    blocks = [b.strip() for b in mod_settings_contents.strip().split('\n\n') if b.strip()]
-    rows = []
-    for block in blocks:
-        lines = block.splitlines()
-        first_line_match = re.match(r'-\s*(\S+):\s*(.*)', lines[0])
-        if not first_line_match:
+def unquote(value):
+    return value[1:-1] if len(value) > 1 and value[0] == value[-1] == '"' else value
+
+
+def read_settings(mod_settings_contents):
+    """Reads mod-settings.yml for the README: a list of groups with their settings.
+
+    Knows just the shape that file has: a group at the margin, its settings two
+    spaces in and then its own `$name`, or a setting without a group at the
+    margin. Windhawk 2.0 finds the ranges, sliders and color pickers in the
+    `#!` lines, which are comments to Windhawk 1.x.
+    """
+    groups = []
+    group = setting = text_of = None
+    text_indent = 0
+    for number, line in enumerate(mod_settings_contents.splitlines(), 1):
+        content = line.strip()
+        indent = len(line) - len(line.lstrip(' '))
+        # A text that begins with |- goes on for as long as its lines are
+        # indented further.
+        if text_of and indent > text_indent:
+            text_of['description'] = f"{text_of['description']} {content}".strip()
             continue
-        prop = first_line_match.group(1)
-        prop_code = f"`{prop}`"
-        name = description = type_info = ""
-        for line in lines[1:]:
-            line = line.strip()
-            if line.startswith('$name:'):
-                name = line.split(':', 1)[1].strip()
-            elif line.startswith('$description:'):
-                description = line.split(':', 1)[1].strip()
-            elif line.startswith('$type:'):
-                type_info = line.split(':', 1)[1].strip()
-        user_friendly_type = TYPE_MAP.get(type_info, type_info)
-        rows.append((prop_code, name, description, user_friendly_type))
+        text_of = None
 
-    header = "| Property | Name | Description | Accepted values |\n| --- | --- | --- | --- |"
-    table_rows = "\n".join(f"| {prop} | {name} | {desc} | {type} |" for prop, name, desc, type in rows)
-    table_md = f"{header}\n{table_rows}"
-    return table_md
+        match = SETTINGS_LINE.fullmatch(content.removeprefix('#! '))
+        if not match:
+            if content and not content.startswith('#'):
+                raise ValueError(f"mod-settings.yml, line {number}: can't read {line!r}")
+            continue
+        marker, key, value = match.groups()
+
+        if marker == '$':
+            target = group if group['key'] and indent == 2 else setting
+            if value == '|-':
+                text_of, text_indent = target, indent
+            elif value:
+                target[key] = unquote(value)
+        elif indent == 0 and value is None:
+            group = {'key': key, 'name': '', 'settings': []}
+            groups.append(group)
+        elif indent == 0 or (indent == 2 and group['key']):
+            if indent == 0 and (group is None or group['key']):
+                group = {'key': '', 'name': 'Other', 'settings': []}
+                groups.append(group)
+            setting = {'key': key, 'value': unquote(value), 'name': '', 'description': '', 'options': []}
+            group['settings'].append(setting)
+        else:
+            setting['options'].append((key, unquote(value)))
+    return groups
+
+
+def describe_accepted_values(setting):
+    value = setting['value']
+    if setting['options']:
+        return ', '.join(
+            f"`{key}` ({label}{'; the default' if key == value else ''})" for key, label in setting['options'])
+
+    if value in ('true', 'false'):
+        accepted = 'Boolean (true/false)'
+    elif re.fullmatch(r'-?\d+', value):
+        accepted = 'Whole number'
+        if 'max' in setting:
+            accepted += f" from {setting['min']} to {setting['max']}"
+        elif 'min' in setting:
+            accepted += f", {setting['min']} or more"
+    else:
+        accepted = 'Color' if setting.get('format', '').startswith('color') else 'Text'
+    if 'Default is' not in setting['description']:
+        accepted += f", `{value}` by default" if value else ', empty by default'
+    return accepted
+
+
+def generate_options_tables(mod_settings_contents):
+    def table_row(*cells):
+        return '| ' + ' | '.join(cell.replace('\\', '\\\\').replace('|', '\\|') for cell in cells) + ' |'
+
+    tables = []
+    for group in read_settings(mod_settings_contents):
+        prefix = f"{group['key']}." if group['key'] else ''
+        rows = [
+            table_row(f"`{prefix}{setting['key']}`", setting['name'], setting['description'],
+                      describe_accepted_values(setting))
+            for setting in group['settings']
+        ]
+        tables.append('\n'.join([
+            f"### {group['name']}",
+            '',
+            '| Property | Name | Description | Accepted values |',
+            '| --- | --- | --- | --- |',
+            *rows,
+        ]))
+    return '\n\n'.join(tables)
 
 
 def remove_options_section(readme_contents):
@@ -153,8 +213,8 @@ def main(major_minor="1.0"):
     header_contents = read_file(os.path.join(base_dir, 'mod-parts', 'win-dock-mod-header.txt'))
     mod_settings_contents = read_file(os.path.join(base_dir, 'mod-parts', 'mod-settings.yml'))
 
-    options_table = generate_options_table(mod_settings_contents)
-    options_section = f"# Options\n\n{options_table}\n"
+    options_tables = generate_options_tables(mod_settings_contents)
+    options_section = f"# Options\n\n{options_tables}\n"
 
     readme_no_options = remove_options_section(readme_contents)
     new_readme_contents = f"{readme_no_options}\n\n{options_section}".strip()
@@ -164,8 +224,7 @@ def main(major_minor="1.0"):
     new_readme_for_header = new_readme_contents  # Use the updated README
     header_contents = header_contents.replace('{compiler_options}', get_compiler_options_string(base_dir))
     header_contents = header_contents.replace('{read_me_contents}', new_readme_for_header.strip())
-    header_contents = header_contents.replace('{mod_settings}', re.sub(r'^\s*\$type:.*$', '', mod_settings_contents,
-                                                                       flags=re.MULTILINE).strip())
+    header_contents = header_contents.replace('{mod_settings}', mod_settings_contents.strip())
     header_contents = header_contents.replace('{version_code}', display_version)
 
     merged_contents = header_contents + "\n\n"

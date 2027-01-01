@@ -7,9 +7,9 @@ struct ModSettings {
   unsigned int userDefinedTaskbarOffsetY;
   unsigned int userDefinedTaskbarHeight;
   unsigned int userDefinedTaskbarIconSize;
-  unsigned int userDefinedTrayIconSize;
+  unsigned int userDefinedTrayIconSize;  // 0: Windows' own
   unsigned int userDefinedTaskbarButtonSize;
-  unsigned int userDefinedTrayButtonSize;
+  unsigned int userDefinedTrayButtonSize;  // 0: Windows' own
   float userDefinedTaskbarCornerRadius;
   unsigned int userDefinedTaskButtonCornerRadius;
   bool userDefinedFlatTaskbarBottomCorners;
@@ -27,7 +27,6 @@ struct ModSettings {
   bool userDefinedCenterTaskItems;
   int userDefinedTaskbarWidthPercent;
   bool userDefinedIgnoreShowDesktopButton;
-  bool userDefinedStyleTrayArea;
   bool userDefinedTrayAreaDivider;
   unsigned int borderColorR, borderColorG, borderColorB;
   std::vector<std::wregex> compiledDividedAppPatterns;

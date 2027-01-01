@@ -2,7 +2,7 @@
 // @id              taskbar-dock-like-vo
 // @name            TAI (taskbar as island) for Windows 11 - vo fork
 // @description     Centers and floats the taskbar as an animated dock. Fork changes are linked under Details.
-// @version         1.5.294-vo
+// @version         1.5.295-vo
 // @author          vitaliiorlov (fork of DarkionAvey)
 // @github          https://github.com/vitaliiorlov/windhawk-taskbar-centered-condensed
 // @include         explorer.exe
@@ -39,10 +39,26 @@ instead: https://github.com/DarkionAvey/windhawk-taskbar-centered-condensed/issu
 > TAI. It now has its own, `taskbar-dock-like-vo`, so Windhawk keeps the two
 > apart. **If TAI is already installed** (the original or an earlier build of
 > this fork), update it the usual way: open it in Windhawk, click **Edit**,
-> paste the new code over it and compile. Windhawk moves it to the new ID and
-> keeps your settings. Don't install it with **Create a new mod** while the
-> old one is there: you would get two copies, and this one stays off until
-> the old one is removed or disabled. See *How to Install* below.
+> paste the new code over it and compile. Windhawk moves it to the new ID.
+> Don't install it with **Create a new mod** while the old one is there: you
+> would get two copies, and this one stays off until the old one is removed
+> or disabled. See *How to Install* below.
+>
+> ### New setting names since 1.5.295
+>
+> The settings are in groups now, which gave them new names. After an update
+> from an earlier build, or from the original TAI, they start at their
+> defaults. Your old values are still stored. To bring them over, update the
+> mod, then run this in PowerShell:
+>
+> ```powershell
+> irm https://raw.githubusercontent.com/vitaliiorlov/windhawk-taskbar-centered-condensed/main/tools/convert-settings.ps1 | iex
+> ```
+>
+> [The script](https://github.com/vitaliiorlov/windhawk-taskbar-centered-condensed/blob/main/tools/convert-settings.ps1)
+> changes nothing itself: it copies your old values as text, with the new
+> names. Then open the mod's **Settings** in Windhawk, switch to **Textual
+> mode**, replace everything with the copied text and save.
 >
 > ### Building
 >
@@ -81,7 +97,8 @@ features.
 3. Open **WindHawk** and navigate to: `Explore` → `Create a new mod`.
    **Already have TAI** (the original or an earlier build of this fork)? Open
    it in Windhawk and click **Edit** instead: pasting over it moves it to this
-   fork's mod ID and keeps your settings.
+   fork's mod ID. To keep your settings from a build before 1.5.295, see *New
+   setting names since 1.5.295* above.
 4. Press `Ctrl+A` to select all, then `Ctrl+V` to paste.
 5. Click **Compile Mod** button on the top left corner.
 6. Change the mod's settings to fit your preference.
@@ -118,197 +135,302 @@ modify the source files in the `mod-parts` directory.
   the original TAI credits.
 ---
 # Options
+### Size and shape
 | Property | Name | Description | Accepted values |
 | --- | --- | --- | --- |
-| `TaskbarHeight` | Taskbar height | Set the height of the taskbar. Default is 74 | Non-negative integer |
-| `TaskbarIconSize` | Taskbar icon size | Set the width and height of taskbar icons. Values below 8 are clamped to 8; values above the current taskbar/button size are clamped to fit. Default is 42 | Non-negative integer |
-| `TaskbarButtonSize` | Taskbar button size | Set the size (width and height) of taskbar buttons. Default is 72 | Non-negative integer |
-| `TaskbarOffsetY` | Taskbar vertical offset | Move the taskbar up or down. Padding of the same value is applied to the top. Default is 6 | Non-negative integer |
-| `TrayTaskGap` | Tray task gap | Adjust the space between the task area and the tray area. Default is 10 | Non-negative integer |
-| `TaskbarBackgroundHorizontalPadding` | Taskbar background horizontal padding | Set the horizontal padding on both sides of the taskbar background. Default is 2 | Non-negative integer |
-| `FullWidthTaskbarBackground` | Full-width taskbar background | When enabled, the taskbar background fills the entire width of the screen, similar to the default Windows behavior. Default is off | Boolean (true/false) |
-| `TaskItemsAlignment` | Task item alignment | Centred keeps the task buttons in the middle of the screen, like Windows' own Center alignment. Default is left edge |  |
-| `TaskbarWidthPercent` | Taskbar width (%) | Width of the bar as a percentage of each screen's width, or 0 to fit its content. Never narrower than the buttons and tray. Default is 0 | Non-negative integer |
-| `IgnoreShowDesktopButton` | Ignore "Show Desktop" button | When enabled, the "Show Desktop" button is ignored in width calculations. Default is off | Boolean (true/false) |
-| `TaskbarCornerRadius` | Taskbar corner radius | Controls how rounded the taskbar corners appear. Default is 22 | Non-negative integer |
-| `TaskButtonCornerRadius` | Task button corner radius | Controls how rounded the corners of individual task buttons are. Default is 18 | Non-negative integer |
-| `FlatTaskbarBottomCorners` | Flat bottom corners | When enabled, the bottom corners of the taskbar will be squared and the taskbar will dock to the screen edge. This overrides the taskbar offset; this is always on with the full-width taskbar background option. Default is off | Boolean (true/false) |
-| `CustomizeTaskbarBackground` | Stylize the taskbar background | When enabled, this mod applies its taskbar background visuals. When disabled, this mod skips all taskbar background changes so other Windhawk mods can provide their own background. Default is on | Boolean (true/false) |
-| `DisableCustomBlurBackground` | Disable custom blur background | When enabled, the WindhawkBlur brush is skipped and only the fallback color is used, producing a solid background. Background blur, tint, tint color, luminosity, saturation, and inversion settings are ignored. This also activates automatically when background tint is 100, background blur amount is 0, or background inversion is 100. Default is off | Boolean (true/false) |
-| `TaskbarBackgroundOpacity` | Background opacity | Adjust the opacity of the taskbar background. 0 = fully transparent, 100 = fully opaque. Default is 100 | Non-negative integer |
-| `TaskbarBackgroundTint` | Background tint | Modify the taskbar tint level. Higher values = more tint. Range 0-100. Default is 0 | Non-negative integer |
-| `TaskbarBackgroundLuminosity` | Background luminosity | Adjust luminosity of the taskbar background. Higher values = more opaque, lower values = more glass-like. Range 0-100. Default is 20 | Non-negative integer |
-| `TaskbarBackgroundBlurAmount` | Background blur amount | WindhawkBlur Gaussian blur amount. Higher values make the taskbar glass blur stronger. Must be non-negative. Default is 30 | Non-negative integer |
-| `TaskbarBackgroundTintColor` | Background tint color | WindhawkBlur tint color. Accepts `#RRGGBB`, `#AARRGGBB`, or {ThemeResource Name}. Default is {ThemeResource CardStrokeColorDefaultSolid}. Use {ThemeResource SystemBaseHighColor} if you want white color when Windows is in dark mode, or black in light mode. | Text |
-| `TaskbarBackgroundTintSaturation` | Background saturation | WindhawkBlur saturation applied before tint. 0 = grayscale, 100 = normal, 200-500 = boosted saturation. Must be non-negative. Default is 200. Max is 500 | Non-negative integer |
-| `TaskbarBackgroundInversion` | Background inversion | Inverts the blurred background behind the taskbar to enhance contrast. 0 = off, 100 = fully inverted. Default is 10 | Non-negative integer |
-| `TaskbarBackgroundFallbackColor` | Background fallback color | Color used when transparency effects or energy saver disable blur, or when the custom blur background is disabled. Accepts `#RRGGBB`, `#AARRGGBB`, or {ThemeResource Name}. Default is {ThemeResource CardStrokeColorDefaultSolid} | Text |
-| `TaskbarBorderOpacity` | Border opacity | Set the opacity of the taskbar border, as well as the app dividers. Range 0-100. Default is 10 | Non-negative integer |
-| `TaskbarBorderColorHex` | Border color (HEX) | Set the color of the taskbar border and app dividers, Hex color as `#RRGGBB`. Default is `#ffffff` | string hex color |
-| `TaskbarBorderThickness` | Taskbar border thickness scale (%) | Set the scale of the taskbar border. Range 0-100. Default is 8 | unsigned int percentage |
-| `AppsDividerThickness` | Apps divider thickness scale (%) | Set the thickness scale of the taskbar dividers. Range 0-100. Default is 8 | unsigned int percentage |
-| `AppsDividerVerticalScale` | Apps divider vertical scale (%) | Set the vertical scale of the taskbar dividers. Range 0-100. Default is 40 | unsigned int percentage |
-| `AppsDividerAlignment` | Choose the side on which the app dividers should appear |  |  |
-| `DividedAppNames` | App names for divider placement | Type partial app names where you'd like a divider to appear. Use ; to separate multiple entries (e.g., Steam; Notepad\+\+; Settings). Case-insensitive and supports regex. | string regex |
-| `TrayAreaDivider` | Tray area divider | When enabled, the tray area will be separated by a divider. Default is off | Boolean (true/false) |
-| `StyleTrayArea` | Modify the tray area appearance | When enabled, the options for tray icon size will take effect. Default is off | Boolean (true/false) |
-| `TrayIconSize` | Tray icon size | Set the width and height of tray icons. Minimum is 15. Default is 15 | Non-negative integer |
-| `TrayButtonSize` | Tray button size | Set the size (width and height) of tray buttons. Minimum is 20. Default is 30 | Non-negative integer |
-| `MoveFlyoutStartMenu` | Move Start Menu with Taskbar | When enabled, the Start and Search menus are moved to align with taskbar size and location. Default is on. | Boolean (true/false) |
-| `MoveFlyoutControlCenter` | Move Control Center with Taskbar | When enabled, the Control Center is moved to align with taskbar size and location. Default is on. | Boolean (true/false) |
-| `MoveFlyoutNotificationCenter` | Move Notification Center with Taskbar | When enabled, the Notification Center is moved to align with taskbar size and location. Default is on. | Boolean (true/false) |
-| `AlignFlyoutInner` | Align flyout windows to the inside of the taskbar | When enabled, the flyout windows will be aligned within the bounds of the taskbar. When off, they will be 50% inside the taskbar bounds. Default is on. | Boolean (true/false) |
-| `NotificationCenterPrimaryOnly` | Notification Center on primary monitor only | When enabled, the Notification Center (the clock/calendar popup) is only repositioned when opened on the primary monitor. On secondary monitors it appears at Windows' native default position. Only affects the Notification Center - Start Menu, Search and Control Center are unaffected. Default is off. | Boolean (true/false) |
-| `MoveFlyoutKeyboardLayout` | Move keyboard layout flyout with Taskbar | When enabled, the keyboard layout flyout (opened by clicking the language indicator or pressing Win+Space) is centered above the language indicator on the taskbar instead of at the right edge of the screen. On a monitor whose taskbar has no language indicator it is centered above the tray instead. Default is on. | Boolean (true/false) |
-| `MoveTrayContextMenus` | Move tray icon menus with Taskbar | When enabled, the right-click menus of the clock and the system tray icons (network, volume, battery, language) open at the right end of the taskbar, lined up with the Notification Center, instead of at the right edge of the screen. Default is on. | Boolean (true/false) |
-| `StartMenuOnActiveMonitor` | Open Start on the monitor in use | When enabled, the Start menu opened with the Win key (or Ctrl+Esc) opens on the monitor of the window you are working in, or the one under the mouse when the desktop or a taskbar has focus, instead of always on the main display. A taskbar's Start button already opens it on that taskbar's monitor. Only monitors with a taskbar are used. Default is on. | Boolean (true/false) |
-| `AutoHideShowUnderTaskbarOnly` | Show an auto-hidden taskbar only from under it | When the taskbar hides automatically, it comes back only when the mouse reaches the screen edge under the taskbar, instead of anywhere along that edge. The rest of the edge is left to the windows behind it. Default is on. | Boolean (true/false) |
-| `AutoHideOnlyWhenCovered` | Hide only when a window covers the taskbar | For the mod "Taskbar auto-hide when maximized". When enabled, windows and notifications beside the taskbar no longer hide it, only those that touch it. Default is on. | Boolean (true/false) |
-| `LogFlyoutPlacement` | Log flyout placement to a file | When enabled, a line is added to windhawk_popup_log.txt in %TEMP% each time the Start menu, Search, a flyout or a taskbar menu is placed, to help diagnose placement bugs. At 1 MB the file is renamed windhawk_popup_log.old.txt and a new one is started. Default is off. | Boolean (true/false) |
+| `Size.TaskbarHeight` | Height | From 44 to 200. Default is 74. | Whole number from 44 to 200 |
+| `Size.TaskbarWidthPercent` | Width (%) | Share of each screen's width, or 0 to fit the buttons and the tray. Never narrower than those. Default is 0. | Whole number from 0 to 100 |
+| `Size.TaskbarStyle` | Style |  | `floating` (Floating, with all corners rounded; the default), `docked` (On the screen edge, with square bottom corners), `fullWidth` (On the screen edge, with the background across the whole screen) |
+| `Size.TaskbarOffsetY` | Gap below the taskbar | Only for the floating style. The same gap is kept above the taskbar. Default is 6. | Whole number, -2 or more |
+| `Size.TaskbarCornerRadius` | Corner radius | 0 is square, half the height is the roundest. Default is 22. | Whole number from 0 to 100 |
+| `Size.TaskbarBackgroundHorizontalPadding` | Space at both ends | Background left of the first button and right of the tray. Default is 2. | Whole number, 0 or more |
+### Buttons and icons
+| Property | Name | Description | Accepted values |
+| --- | --- | --- | --- |
+| `Buttons.TaskItemsAlignment` | Position |  | `island` (At the left end of the taskbar; the default), `center` (In the middle of the screen) |
+| `Buttons.TaskbarIconSize` | Icon size | At least 8, at most the taskbar's height and the button width. Default is 42. | Whole number from 8 to 200 |
+| `Buttons.TaskbarButtonSize` | Button width | From 44 to 300. Buttons are always as high as the taskbar. Default is 72. | Whole number from 44 to 300 |
+| `Buttons.TaskButtonCornerRadius` | Button corner radius | How rounded the highlight behind an icon is. Default is 18. | Whole number from 0 to 100 |
+### Tray
+| Property | Name | Description | Accepted values |
+| --- | --- | --- | --- |
+| `Tray.TrayTaskGap` | Gap before the tray | Space between the buttons and the tray. Default is 10. | Whole number, 0 or more |
+| `Tray.TrayIconSize` | Tray icon size | 15 or more, or 0 to keep Windows' own size. Default is 0. | Whole number, 0 or more |
+| `Tray.TrayButtonSize` | Tray button width | 20 or more, or 0 to keep Windows' own width. Only for app icons, not for the clock, network, volume and battery. Default is 0. | Whole number, 0 or more |
+| `Tray.IgnoreShowDesktopButton` | Leave out the "Show desktop" strip | The taskbar then ends before the thin strip at its right end. Default is off. | Boolean (true/false) |
+### Background
+| Property | Name | Description | Accepted values |
+| --- | --- | --- | --- |
+| `Background.BackgroundStyle` | Style | Left to Windows or another mod, the taskbar's corner radius and border aren't drawn either. | `blur` (Blurred glass; the default), `solid` (Solid color), `none` (Leave it to Windows or another mod) |
+| `Background.TaskbarBackgroundOpacity` | Opacity (%) | 0 is invisible. Default is 100. | Whole number from 0 to 100 |
+| `Background.TaskbarBackgroundFallbackColor` | Solid color | For the solid style. The blurred one uses it while energy saver is on or Windows' transparency effects are off. #RRGGBB, #AARRGGBB or {ThemeResource Name}. | Color, `{ThemeResource CardStrokeColorDefaultSolid}` by default |
+| `Background.TaskbarBackgroundBlurAmount` | Blur | From 0 to 100. 0 shows the solid color instead. Default is 30. | Whole number from 0 to 100 |
+| `Background.TaskbarBackgroundTint` | Tint (%) | How much of the tint color is laid over the blur. 100 shows the solid color instead. Default is 0. | Whole number from 0 to 100 |
+| `Background.TaskbarBackgroundTintColor` | Tint color | #RRGGBB or {ThemeResource Name}. {ThemeResource SystemBaseHighColor} is white in dark mode and black in light mode. | Color, `{ThemeResource CardStrokeColorDefaultSolid}` by default |
+| `Background.TaskbarBackgroundLuminosity` | Luminosity (%) | Evens out the brightness behind the taskbar. Higher looks more solid, lower more like glass. Default is 20. | Whole number from 0 to 100 |
+| `Background.TaskbarBackgroundTintSaturation` | Saturation (%) | 0 is gray, 100 is unchanged, up to 500 is more colorful. Default is 200. | Whole number from 0 to 500 |
+| `Background.TaskbarBackgroundInversion` | Inversion (%) | Inverts the colors behind the taskbar for more contrast. 0 is off, 100 shows the solid color instead. Default is 10. | Whole number from 0 to 100 |
+### Border and dividers
+| Property | Name | Description | Accepted values |
+| --- | --- | --- | --- |
+| `Lines.TaskbarBorderThickness` | Border thickness | In tenths of a pixel, so 8 is 0.8. 0 is no border; the dividers stay. Default is 8. | Whole number from 0 to 100 |
+| `Lines.TaskbarBorderColorHex` | Color | For the border and the dividers, as #RRGGBB. | Color, `#ffffff` by default |
+| `Lines.TaskbarBorderOpacity` | Opacity (%) | For the border and the dividers. Default is 10. | Whole number from 0 to 100 |
+| `Lines.TrayAreaDivider` | Divider before the tray | Default is off. | Boolean (true/false) |
+| `Lines.DividedAppNames` | Apps with a divider | Names or parts of names, separated by a semicolon. Regular expressions work, and upper or lower case doesn't matter. Example: Steam; Notepad\\+\\+; Settings | Text, empty by default |
+| `Lines.AppsDividerAlignment` | Side of the app's divider |  | `left` (Left of the app), `right` (Right of the app; the default) |
+| `Lines.AppsDividerThickness` | Divider thickness | In tenths of a pixel, so 8 is 0.8. Default is 8. | Whole number from 0 to 100 |
+| `Lines.AppsDividerVerticalScale` | Divider height (%) | Share of the taskbar's height. Default is 40. | Whole number from 0 to 100 |
+### Start, flyouts and menus
+| Property | Name | Description | Accepted values |
+| --- | --- | --- | --- |
+| `Flyouts.MoveFlyoutStartMenu` | Start and Search open at the Start button | So does the Start button's right-click menu. Default is on. | Boolean (true/false) |
+| `Flyouts.StartMenuOnActiveMonitor` | The Win key opens Start on the monitor in use | The one with the window you are working in, or under the mouse when the desktop or a taskbar has focus. Off is always the main display. Default is on. | Boolean (true/false) |
+| `Flyouts.NotificationCenter` | Notification Center opens |  | `taskbar` (At the taskbar's right end; the default), `primaryOnly` (At the taskbar's right end, on the main display only), `windows` (Where Windows puts it) |
+| `Flyouts.MoveFlyoutControlCenter` | Quick Settings open at the taskbar's right end | The panel with network, volume and battery. Default is on. | Boolean (true/false) |
+| `Flyouts.MoveTrayContextMenus` | Tray and clock menus open at the taskbar's right end | The right-click menus of the clock, network, volume, battery and language. Default is on. | Boolean (true/false) |
+| `Flyouts.MoveFlyoutKeyboardLayout` | The keyboard layout list opens above the language indicator | Above the tray on a monitor without the indicator. Default is on. | Boolean (true/false) |
+| `Flyouts.AlignFlyoutInner` | Keep flyouts inside the taskbar's ends | Off centers Start and Search on the Start button, and Notification Center and Quick Settings on the taskbar's right end. Default is on. | Boolean (true/false) |
+### Auto-hide
+| Property | Name | Description | Accepted values |
+| --- | --- | --- | --- |
+| `AutoHide.AutoHideShowUnderTaskbarOnly` | Comes back only from under the taskbar | The mouse has to reach the screen edge under the taskbar. Off is anywhere along that edge. Default is on. | Boolean (true/false) |
+| `AutoHide.AutoHideOnlyWhenCovered` | Hides only when a window touches the taskbar | For the mod "Taskbar auto-hide when maximized". Windows and notifications beside the taskbar no longer hide it. Default is on. | Boolean (true/false) |
+### Other
+| Property | Name | Description | Accepted values |
+| --- | --- | --- | --- |
+| `LogFlyoutPlacement` | Log flyout placement to a file | For finding placement bugs. Adds a line to windhawk_popup_log.txt in %TEMP% each time Start, Search, a flyout or a taskbar menu opens. Default is off. | Boolean (true/false) |
 */
 // ==/WindhawkModReadme==
 // ==WindhawkModSettings==
 /*
-- TaskbarHeight: 74
-  $name: Taskbar height
-  $description: Set the height of the taskbar. Default is 74
-- TaskbarIconSize: 42
-  $name: Taskbar icon size
-  $description: Set the width and height of taskbar icons. Values below 8 are clamped to 8; values above the current taskbar/button size are clamped to fit. Default is 42
-- TaskbarButtonSize: 72
-  $name: Taskbar button size
-  $description: Set the size (width and height) of taskbar buttons. Default is 72
-- TaskbarOffsetY: 6
-  $name: Taskbar vertical offset
-  $description: Move the taskbar up or down. Padding of the same value is applied to the top. Default is 6
-- TrayTaskGap: 10
-  $name: Tray task gap
-  $description: Adjust the space between the task area and the tray area. Default is 10
-- TaskbarBackgroundHorizontalPadding: 2
-  $name: Taskbar background horizontal padding
-  $description: Set the horizontal padding on both sides of the taskbar background. Default is 2
-- FullWidthTaskbarBackground: false
-  $name: Full-width taskbar background
-  $description: When enabled, the taskbar background fills the entire width of the screen, similar to the default Windows behavior. Default is off
-- TaskItemsAlignment: "island"
-  $name: Task item alignment
-  $description: Centred keeps the task buttons in the middle of the screen, like Windows' own Center alignment. Default is left edge
-  $options:
-  - island: Buttons at the bar's left edge
-  - center: Buttons centred on screen
-- TaskbarWidthPercent: 0
-  $name: Taskbar width (%)
-  $description: Width of the bar as a percentage of each screen's width, or 0 to fit its content. Never narrower than the buttons and tray. Default is 0
-- IgnoreShowDesktopButton: false
-  $name: Ignore "Show Desktop" button
-  $description: When enabled, the "Show Desktop" button is ignored in width calculations. Default is off
-- TaskbarCornerRadius: 22
-  $name: Taskbar corner radius
-  $description: Controls how rounded the taskbar corners appear. Default is 22
-- TaskButtonCornerRadius: 18
-  $name: Task button corner radius
-  $description: Controls how rounded the corners of individual task buttons are. Default is 18
-- FlatTaskbarBottomCorners: false
-  $name: Flat bottom corners
-  $description: When enabled, the bottom corners of the taskbar will be squared and the taskbar will dock to the screen edge. This overrides the taskbar offset; this is always on with the full-width taskbar background option. Default is off
-- CustomizeTaskbarBackground: true
-  $name: Stylize the taskbar background
-  $description: When enabled, this mod applies its taskbar background visuals. When disabled, this mod skips all taskbar background changes so other Windhawk mods can provide their own background. Default is on
-- DisableCustomBlurBackground: false
-  $name: Disable custom blur background
-  $description: When enabled, the WindhawkBlur brush is skipped and only the fallback color is used, producing a solid background. Background blur, tint, tint color, luminosity, saturation, and inversion settings are ignored. This also activates automatically when background tint is 100, background blur amount is 0, or background inversion is 100. Default is off
-- TaskbarBackgroundOpacity: 100
-  $name: Background opacity
-  $description: Adjust the opacity of the taskbar background. 0 = fully transparent, 100 = fully opaque. Default is 100
-- TaskbarBackgroundTint: 0
-  $name: Background tint
-  $description: Modify the taskbar tint level. Higher values = more tint. Range 0-100. Default is 0
-- TaskbarBackgroundLuminosity: 20
-  $name: Background luminosity
-  $description: Adjust luminosity of the taskbar background. Higher values = more opaque, lower values = more glass-like. Range 0-100. Default is 20
-- TaskbarBackgroundBlurAmount: 30
-  $name: Background blur amount
-  $description: WindhawkBlur Gaussian blur amount. Higher values make the taskbar glass blur stronger. Must be non-negative. Default is 30
-- TaskbarBackgroundTintColor: "{ThemeResource CardStrokeColorDefaultSolid}"
-  $name: Background tint color
-  $description: WindhawkBlur tint color. Accepts `#RRGGBB`, `#AARRGGBB`, or {ThemeResource Name}. Default is {ThemeResource CardStrokeColorDefaultSolid}. Use {ThemeResource SystemBaseHighColor} if you want white color when Windows is in dark mode, or black in light mode.
-- TaskbarBackgroundTintSaturation: 200
-  $name: Background saturation
-  $description: WindhawkBlur saturation applied before tint. 0 = grayscale, 100 = normal, 200-500 = boosted saturation. Must be non-negative. Default is 200. Max is 500
-- TaskbarBackgroundInversion: 10
-  $name: Background inversion
-  $description: Inverts the blurred background behind the taskbar to enhance contrast. 0 = off, 100 = fully inverted. Default is 10
-- TaskbarBackgroundFallbackColor: "{ThemeResource CardStrokeColorDefaultSolid}"
-  $name: Background fallback color
-  $description: Color used when transparency effects or energy saver disable blur, or when the custom blur background is disabled. Accepts `#RRGGBB`, `#AARRGGBB`, or {ThemeResource Name}. Default is {ThemeResource CardStrokeColorDefaultSolid}
-- TaskbarBorderOpacity: 10
-  $name: Border opacity
-  $description: Set the opacity of the taskbar border, as well as the app dividers. Range 0-100. Default is 10
-- TaskbarBorderColorHex: "#ffffff"
-  $name: Border color (HEX)
-  $description: Set the color of the taskbar border and app dividers, Hex color as `#RRGGBB`. Default is `#ffffff`
-- TaskbarBorderThickness: 8
-  $name: Taskbar border thickness scale (%)
-  $description: Set the scale of the taskbar border. Range 0-100. Default is 8
-- AppsDividerThickness: 8
-  $name: Apps divider thickness scale (%)
-  $description: Set the thickness scale of the taskbar dividers. Range 0-100. Default is 8
-- AppsDividerVerticalScale: 40
-  $name: Apps divider vertical scale (%)
-  $description: Set the vertical scale of the taskbar dividers. Range 0-100. Default is 40
-- AppsDividerAlignment: ""
-  $name: Choose the side on which the app dividers should appear
-  $options:
-  - left: Left side
-  - right: Right side
-- DividedAppNames: ""
-  $name: App names for divider placement
-  $description: Type partial app names where you'd like a divider to appear. Use ; to separate multiple entries (e.g., Steam; Notepad\+\+; Settings). Case-insensitive and supports regex.
-- TrayAreaDivider: false
-  $name: Tray area divider
-  $description: When enabled, the tray area will be separated by a divider. Default is off
-- StyleTrayArea: false
-  $name: Modify the tray area appearance
-  $description: When enabled, the options for tray icon size will take effect. Default is off
-- TrayIconSize: 15
-  $name: Tray icon size
-  $description: Set the width and height of tray icons. Minimum is 15. Default is 15
-- TrayButtonSize: 30
-  $name: Tray button size
-  $description: Set the size (width and height) of tray buttons. Minimum is 20. Default is 30
-- MoveFlyoutStartMenu: true
-  $name: Move Start Menu with Taskbar
-  $description: When enabled, the Start and Search menus are moved to align with taskbar size and location. Default is on.
-- MoveFlyoutControlCenter: true
-  $name: Move Control Center with Taskbar
-  $description: When enabled, the Control Center is moved to align with taskbar size and location. Default is on.
-- MoveFlyoutNotificationCenter: true
-  $name: Move Notification Center with Taskbar
-  $description: When enabled, the Notification Center is moved to align with taskbar size and location. Default is on.
-- AlignFlyoutInner: true
-  $name: Align flyout windows to the inside of the taskbar
-  $description: When enabled, the flyout windows will be aligned within the bounds of the taskbar. When off, they will be 50% inside the taskbar bounds. Default is on.
-- NotificationCenterPrimaryOnly: false
-  $name: Notification Center on primary monitor only
-  $description: When enabled, the Notification Center (the clock/calendar popup) is only repositioned when opened on the primary monitor. On secondary monitors it appears at Windows' native default position. Only affects the Notification Center - Start Menu, Search and Control Center are unaffected. Default is off.
-- MoveFlyoutKeyboardLayout: true
-  $name: Move keyboard layout flyout with Taskbar
-  $description: When enabled, the keyboard layout flyout (opened by clicking the language indicator or pressing Win+Space) is centered above the language indicator on the taskbar instead of at the right edge of the screen. On a monitor whose taskbar has no language indicator it is centered above the tray instead. Default is on.
-- MoveTrayContextMenus: true
-  $name: Move tray icon menus with Taskbar
-  $description: When enabled, the right-click menus of the clock and the system tray icons (network, volume, battery, language) open at the right end of the taskbar, lined up with the Notification Center, instead of at the right edge of the screen. Default is on.
-- StartMenuOnActiveMonitor: true
-  $name: Open Start on the monitor in use
-  $description: When enabled, the Start menu opened with the Win key (or Ctrl+Esc) opens on the monitor of the window you are working in, or the one under the mouse when the desktop or a taskbar has focus, instead of always on the main display. A taskbar's Start button already opens it on that taskbar's monitor. Only monitors with a taskbar are used. Default is on.
-- AutoHideShowUnderTaskbarOnly: true
-  $name: Show an auto-hidden taskbar only from under it
-  $description: When the taskbar hides automatically, it comes back only when the mouse reaches the screen edge under the taskbar, instead of anywhere along that edge. The rest of the edge is left to the windows behind it. Default is on.
-- AutoHideOnlyWhenCovered: true
-  $name: Hide only when a window covers the taskbar
-  $description: For the mod "Taskbar auto-hide when maximized". When enabled, windows and notifications beside the taskbar no longer hide it, only those that touch it. Default is on.
+- Size:
+  - TaskbarHeight: 74
+    $name: Height
+    $description: From 44 to 200. Default is 74.
+    #! $min: 44
+    #! $max: 200
+    #! $format: slider
+  - TaskbarWidthPercent: 0
+    $name: Width (%)
+    $description: Share of each screen's width, or 0 to fit the buttons and the tray. Never narrower than those. Default is 0.
+    #! $min: 0
+    #! $max: 100
+    #! $format: slider
+  - TaskbarStyle: floating
+    $name: Style
+    $options:
+    - floating: Floating, with all corners rounded
+    - docked: On the screen edge, with square bottom corners
+    - fullWidth: On the screen edge, with the background across the whole screen
+  - TaskbarOffsetY: 6
+    $name: Gap below the taskbar
+    $description: Only for the floating style. The same gap is kept above the taskbar. Default is 6.
+    #! $min: -2
+    #! $showIf:
+    #!   TaskbarStyle: floating
+  - TaskbarCornerRadius: 22
+    $name: Corner radius
+    $description: 0 is square, half the height is the roundest. Default is 22.
+    #! $min: 0
+    #! $max: 100
+  - TaskbarBackgroundHorizontalPadding: 2
+    $name: Space at both ends
+    $description: Background left of the first button and right of the tray. Default is 2.
+    #! $min: 0
+  $name: Size and shape
+- Buttons:
+  - TaskItemsAlignment: island
+    $name: Position
+    $options:
+    - island: At the left end of the taskbar
+    - center: In the middle of the screen
+  - TaskbarIconSize: 42
+    $name: Icon size
+    $description: At least 8, at most the taskbar's height and the button width. Default is 42.
+    #! $min: 8
+    #! $max: 200
+  - TaskbarButtonSize: 72
+    $name: Button width
+    $description: From 44 to 300. Buttons are always as high as the taskbar. Default is 72.
+    #! $min: 44
+    #! $max: 300
+  - TaskButtonCornerRadius: 18
+    $name: Button corner radius
+    $description: How rounded the highlight behind an icon is. Default is 18.
+    #! $min: 0
+    #! $max: 100
+  $name: Buttons and icons
+- Tray:
+  - TrayTaskGap: 10
+    $name: Gap before the tray
+    $description: Space between the buttons and the tray. Default is 10.
+    #! $min: 0
+  - TrayIconSize: 0
+    $name: Tray icon size
+    $description: 15 or more, or 0 to keep Windows' own size. Default is 0.
+    #! $min: 0
+  - TrayButtonSize: 0
+    $name: Tray button width
+    $description: 20 or more, or 0 to keep Windows' own width. Only for app icons, not for the clock, network, volume and battery. Default is 0.
+    #! $min: 0
+  - IgnoreShowDesktopButton: false
+    $name: Leave out the "Show desktop" strip
+    $description: The taskbar then ends before the thin strip at its right end. Default is off.
+  $name: Tray
+- Background:
+  - BackgroundStyle: blur
+    $name: Style
+    $description: Left to Windows or another mod, the taskbar's corner radius and border aren't drawn either.
+    $options:
+    - blur: Blurred glass
+    - solid: Solid color
+    - none: Leave it to Windows or another mod
+  - TaskbarBackgroundOpacity: 100
+    $name: Opacity (%)
+    $description: 0 is invisible. Default is 100.
+    #! $min: 0
+    #! $max: 100
+    #! $format: slider
+    #! $hideIf:
+    #!   BackgroundStyle: none
+  - TaskbarBackgroundFallbackColor: "{ThemeResource CardStrokeColorDefaultSolid}"
+    $name: Solid color
+    $description: |-
+      For the solid style. The blurred one uses it while energy saver is on or Windows' transparency effects are off.
+      #RRGGBB, #AARRGGBB or {ThemeResource Name}.
+    #! $format: colorArgb
+    #! $hideIf:
+    #!   BackgroundStyle: none
+  - TaskbarBackgroundBlurAmount: 30
+    $name: Blur
+    $description: From 0 to 100. 0 shows the solid color instead. Default is 30.
+    #! $min: 0
+    #! $max: 100
+    #! $format: slider
+    #! $showIf:
+    #!   BackgroundStyle: blur
+  - TaskbarBackgroundTint: 0
+    $name: Tint (%)
+    $description: How much of the tint color is laid over the blur. 100 shows the solid color instead. Default is 0.
+    #! $min: 0
+    #! $max: 100
+    #! $format: slider
+    #! $showIf:
+    #!   BackgroundStyle: blur
+  - TaskbarBackgroundTintColor: "{ThemeResource CardStrokeColorDefaultSolid}"
+    $name: Tint color
+    $description: |-
+      #RRGGBB or {ThemeResource Name}.
+      {ThemeResource SystemBaseHighColor} is white in dark mode and black in light mode.
+    #! $format: colorRgb
+    #! $showIf:
+    #!   BackgroundStyle: blur
+  - TaskbarBackgroundLuminosity: 20
+    $name: Luminosity (%)
+    $description: Evens out the brightness behind the taskbar. Higher looks more solid, lower more like glass. Default is 20.
+    #! $min: 0
+    #! $max: 100
+    #! $format: slider
+    #! $showIf:
+    #!   BackgroundStyle: blur
+  - TaskbarBackgroundTintSaturation: 200
+    $name: Saturation (%)
+    $description: 0 is gray, 100 is unchanged, up to 500 is more colorful. Default is 200.
+    #! $min: 0
+    #! $max: 500
+    #! $format: slider
+    #! $showIf:
+    #!   BackgroundStyle: blur
+  - TaskbarBackgroundInversion: 10
+    $name: Inversion (%)
+    $description: Inverts the colors behind the taskbar for more contrast. 0 is off, 100 shows the solid color instead. Default is 10.
+    #! $min: 0
+    #! $max: 100
+    #! $format: slider
+    #! $showIf:
+    #!   BackgroundStyle: blur
+  $name: Background
+- Lines:
+  - TaskbarBorderThickness: 8
+    $name: Border thickness
+    $description: In tenths of a pixel, so 8 is 0.8. 0 is no border; the dividers stay. Default is 8.
+    #! $min: 0
+    #! $max: 100
+    #! $hideIf:
+    #!   Background.BackgroundStyle: none
+  - TaskbarBorderColorHex: "#ffffff"
+    $name: Color
+    $description: "For the border and the dividers, as #RRGGBB."
+    #! $format: colorRgb
+  - TaskbarBorderOpacity: 10
+    $name: Opacity (%)
+    $description: For the border and the dividers. Default is 10.
+    #! $min: 0
+    #! $max: 100
+    #! $format: slider
+  - TrayAreaDivider: false
+    $name: Divider before the tray
+    $description: Default is off.
+  - DividedAppNames: ""
+    $name: Apps with a divider
+    $description: |-
+      Names or parts of names, separated by a semicolon. Regular expressions work, and upper or lower case doesn't matter.
+      Example: Steam; Notepad\+\+; Settings
+  - AppsDividerAlignment: right
+    $name: Side of the app's divider
+    $options:
+    - left: Left of the app
+    - right: Right of the app
+  - AppsDividerThickness: 8
+    $name: Divider thickness
+    $description: In tenths of a pixel, so 8 is 0.8. Default is 8.
+    #! $min: 0
+    #! $max: 100
+  - AppsDividerVerticalScale: 40
+    $name: Divider height (%)
+    $description: Share of the taskbar's height. Default is 40.
+    #! $min: 0
+    #! $max: 100
+    #! $format: slider
+  $name: Border and dividers
+- Flyouts:
+  - MoveFlyoutStartMenu: true
+    $name: Start and Search open at the Start button
+    $description: So does the Start button's right-click menu. Default is on.
+  - StartMenuOnActiveMonitor: true
+    $name: The Win key opens Start on the monitor in use
+    $description: The one with the window you are working in, or under the mouse when the desktop or a taskbar has focus. Off is always the main display. Default is on.
+  - NotificationCenter: taskbar
+    $name: Notification Center opens
+    $options:
+    - taskbar: At the taskbar's right end
+    - primaryOnly: At the taskbar's right end, on the main display only
+    - windows: Where Windows puts it
+  - MoveFlyoutControlCenter: true
+    $name: Quick Settings open at the taskbar's right end
+    $description: The panel with network, volume and battery. Default is on.
+  - MoveTrayContextMenus: true
+    $name: Tray and clock menus open at the taskbar's right end
+    $description: The right-click menus of the clock, network, volume, battery and language. Default is on.
+  - MoveFlyoutKeyboardLayout: true
+    $name: The keyboard layout list opens above the language indicator
+    $description: Above the tray on a monitor without the indicator. Default is on.
+  - AlignFlyoutInner: true
+    $name: Keep flyouts inside the taskbar's ends
+    $description: Off centers Start and Search on the Start button, and Notification Center and Quick Settings on the taskbar's right end. Default is on.
+  $name: Start, flyouts and menus
+- AutoHide:
+  - AutoHideShowUnderTaskbarOnly: true
+    $name: Comes back only from under the taskbar
+    $description: The mouse has to reach the screen edge under the taskbar. Off is anywhere along that edge. Default is on.
+  - AutoHideOnlyWhenCovered: true
+    $name: Hides only when a window touches the taskbar
+    $description: For the mod "Taskbar auto-hide when maximized". Windows and notifications beside the taskbar no longer hide it. Default is on.
+  $name: Auto-hide
 - LogFlyoutPlacement: false
   $name: Log flyout placement to a file
-  $description: When enabled, a line is added to windhawk_popup_log.txt in %TEMP% each time the Start menu, Search, a flyout or a taskbar menu is placed, to help diagnose placement bugs. At 1 MB the file is renamed windhawk_popup_log.old.txt and a new one is started. Default is off.
+  $description: For finding placement bugs. Adds a line to windhawk_popup_log.txt in %TEMP% each time Start, Search, a flyout or a taskbar menu opens. Default is off.
 */
 // ==/WindhawkModSettings==
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -365,7 +487,7 @@ bool g_inSystemTrayController_UpdateFrameSize;
 bool g_taskbarButtonWidthCustomized;
 constexpr int kDefaultTaskbarHeight = 74;
 constexpr int kDefaultTaskbarIconSize = 42;
-constexpr int kDefaultTaskbarButtonSize = 74;
+constexpr int kDefaultTaskbarButtonSize = 72;
 constexpr int kDefaultTaskbarOffsetY = 6;
 constexpr int kSystemSmallTaskbarIconSize = 16;
 constexpr int kSystemMediumTaskbarIconSize = 24;
@@ -422,6 +544,15 @@ int ReadPositiveIntSettingOrDefault(const wchar_t* key, int defaultValue) {
     int value = Wh_GetIntSetting(key);
     return value > 0 ? value : defaultValue;
 }
+// Fork addition: whether a setting with a list of options is set to this one.
+bool IsSettingOptionTai(const wchar_t* key, const wchar_t* option) {
+    const wchar_t* value = Wh_GetStringSetting(key);
+    const bool chosen = value && _wcsicmp(value, option) == 0;
+    if (value) {
+        Wh_FreeStringSetting(value);
+    }
+    return chosen;
+}
 int GetMaxTaskbarIconSizeForLayout(int taskbarHeight, int taskbarButtonSize) {
     int maxIconSize = std::min(kMaxTaskbarIconSize, std::min(taskbarHeight, taskbarButtonSize));
     return std::max(kMinTaskbarIconSize, maxIconSize);
@@ -441,9 +572,9 @@ struct ModSettings {
   unsigned int userDefinedTaskbarOffsetY;
   unsigned int userDefinedTaskbarHeight;
   unsigned int userDefinedTaskbarIconSize;
-  unsigned int userDefinedTrayIconSize;
+  unsigned int userDefinedTrayIconSize;  // 0: Windows' own
   unsigned int userDefinedTaskbarButtonSize;
-  unsigned int userDefinedTrayButtonSize;
+  unsigned int userDefinedTrayButtonSize;  // 0: Windows' own
   float userDefinedTaskbarCornerRadius;
   unsigned int userDefinedTaskButtonCornerRadius;
   bool userDefinedFlatTaskbarBottomCorners;
@@ -461,7 +592,6 @@ struct ModSettings {
   bool userDefinedCenterTaskItems;
   int userDefinedTaskbarWidthPercent;
   bool userDefinedIgnoreShowDesktopButton;
-  bool userDefinedStyleTrayArea;
   bool userDefinedTrayAreaDivider;
   unsigned int borderColorR, borderColorG, borderColorB;
   std::vector<std::wregex> compiledDividedAppPatterns;
@@ -3576,13 +3706,13 @@ TryCorrectShellHookMinRectMessageTai(Msg, wParam, lParam);
 }
 void LoadSettingsTBIconSize() {
     const int requestedHeight =
-        ReadPositiveIntSettingOrDefault(L"TaskbarHeight", kDefaultTaskbarHeight);
+        ReadPositiveIntSettingOrDefault(L"Size.TaskbarHeight", kDefaultTaskbarHeight);
     int taskbarHeight = ClampInt(abs(requestedHeight), kMinTaskbarHeight, kMaxTaskbarHeight);
     const int taskbarOffsetY =
-        std::max(0, Wh_GetIntSetting(L"TaskbarOffsetY"));
+        std::max(0, Wh_GetIntSetting(L"Size.TaskbarOffsetY"));
     const int heightExpansion =
-        ((Wh_GetIntSetting(L"FlatTaskbarBottomCorners") ||
-          Wh_GetIntSetting(L"FullWidthTaskbarBackground"))
+        ((IsSettingOptionTai(L"Size.TaskbarStyle", L"docked") ||
+          IsSettingOptionTai(L"Size.TaskbarStyle", L"fullWidth"))
              ? 0
              : (taskbarOffsetY * 2));
     g_settings_tbiconsize.taskbarHeight = ClampInt(
@@ -3590,13 +3720,13 @@ void LoadSettingsTBIconSize() {
         kMinTaskbarHeight,
         kMaxTaskbarHeight + (kDefaultTaskbarOffsetY * 2));
     const int requestedButtonSize =
-        ReadPositiveIntSettingOrDefault(L"TaskbarButtonSize", kDefaultTaskbarButtonSize);
+        ReadPositiveIntSettingOrDefault(L"Buttons.TaskbarButtonSize", kDefaultTaskbarButtonSize);
     const int taskbarButtonSize =
         ClampInt(abs(requestedButtonSize), kMinTaskbarButtonSize, kMaxTaskbarButtonSize);
     g_settings_tbiconsize.taskbarButtonWidth = taskbarButtonSize;
     g_settings_tbiconsize.taskbarButtonWidthSmall = taskbarButtonSize;
     const int requestedIconSize =
-        ReadPositiveIntSettingOrDefault(L"TaskbarIconSize", kDefaultTaskbarIconSize);
+        ReadPositiveIntSettingOrDefault(L"Buttons.TaskbarIconSize", kDefaultTaskbarIconSize);
     const int maxIconSize =
         GetMaxTaskbarIconSizeForLayout(g_settings_tbiconsize.taskbarHeight, taskbarButtonSize);
     g_settings_tbiconsize.iconSize = ClampInt(abs(requestedIconSize), kMinTaskbarIconSize, maxIconSize);
@@ -6198,7 +6328,8 @@ if (target == DwmTarget::StartMenu) {
   if (y != 0) {
     return original();
   }
-  // Fork addition: NotificationCenterPrimaryOnly. Bail out entirely on
+  // Fork addition: moved on the main display only (the primaryOnly option of
+  // the NotificationCenter setting). Bail out entirely on
   // non-primary monitors so Windows keeps its native placement there. This has
   // to be an early return -- folding it into the condition below would fall
   // into the else branch, which right-aligns to the taskbar root width.
@@ -6598,8 +6729,8 @@ void RestoreMenuPositions() {
 void LoadSettingsStartButtonPosition() {
     g_settings_startbuttonposition.otherSystemButtonsOnTheLeft =
         Wh_GetIntSetting(L"otherSystemButtonsOnTheLeft");
-    g_settings_startbuttonposition.startMenuOnTheLeft = Wh_GetIntSetting(L"MoveFlyoutStartMenu");
-g_settings_startbuttonposition.MoveFlyoutNotificationCenter = Wh_GetIntSetting(L"MoveFlyoutNotificationCenter");
+    g_settings_startbuttonposition.startMenuOnTheLeft = Wh_GetIntSetting(L"Flyouts.MoveFlyoutStartMenu");
+g_settings_startbuttonposition.MoveFlyoutNotificationCenter = !IsSettingOptionTai(L"Flyouts.NotificationCenter", L"windows");
     g_settings_startbuttonposition.searchMenuPositionInAllCases =
         Wh_GetIntSetting(L"searchMenuPositionInAllCases");
 }
@@ -7484,6 +7615,13 @@ void RestoreLocalValueTai(DependencyObject const& object,
     return;
   }
   try {
+    // A binding is read as the expression that carries it out, which can't be
+    // set as a value.
+    if (auto expression = value.try_as<Data::BindingExpression>()) {
+      Data::BindingOperations::SetBinding(object, property,
+                                          expression.ParentBinding());
+      return;
+    }
     object.SetValue(property, value);
   } catch (...) {
     object.ClearValue(property);
@@ -9282,14 +9420,107 @@ void SetDividerForElement(FrameworkElement const& element, float const& panelHei
   }
   winrt::Windows::UI::Xaml::Hosting::ElementCompositionPreview::SetElementChildVisual(element, shapeVisual);
 }
+// Fork addition: a tray size of 0 is left to Windows. These are the values
+// Windows had on the tray's elements before the mod changed them, so that
+// setting a size back to 0, and turning the mod off, puts them back. Only used
+// on the taskbar thread, which all taskbars share.
+enum class TrayPropertyTai {
+  ButtonWidth,
+  ButtonHeight,
+  ButtonCornerRadius,
+  IconWidth,
+  IconHeight,
+  IconFontSize,
+};
+struct TrayOriginalTai {
+  TrayPropertyTai property;
+  uintptr_t elementIdentity;
+  winrt::weak_ref<FrameworkElement> element;
+  // ReadLocalValue's result: DependencyProperty::UnsetValue() when Windows had
+  // no value on the element itself.
+  winrt::Windows::Foundation::IInspectable value;
+};
+[[clang::no_destroy]] std::optional<std::vector<TrayOriginalTai>>
+    g_trayOriginalsTai{std::in_place};
+DependencyProperty GetTrayDependencyPropertyTai(TrayPropertyTai property) {
+  switch (property) {
+    case TrayPropertyTai::ButtonWidth:
+    case TrayPropertyTai::IconWidth:
+      return FrameworkElement::WidthProperty();
+    case TrayPropertyTai::ButtonHeight:
+    case TrayPropertyTai::IconHeight:
+      return FrameworkElement::HeightProperty();
+    case TrayPropertyTai::ButtonCornerRadius:
+      return Controls::Grid::CornerRadiusProperty();
+    case TrayPropertyTai::IconFontSize:
+      break;
+  }
+  return Controls::TextBlock::FontSizeProperty();
+}
+// Whether the settings ask for a value of the mod's. The buttons get the
+// taskbar's height and the task buttons' corners with either size set.
+bool IsTrayPropertySetByModTai(TrayPropertyTai property) {
+  const bool buttonSize = g_settings.userDefinedTrayButtonSize > 0;
+  const bool iconSize = g_settings.userDefinedTrayIconSize > 0;
+  switch (property) {
+    case TrayPropertyTai::ButtonWidth:
+      return buttonSize;
+    case TrayPropertyTai::ButtonHeight:
+    case TrayPropertyTai::ButtonCornerRadius:
+      return buttonSize || iconSize;
+    default:
+      return iconSize;
+  }
+}
+void SetTrayPropertyTai(FrameworkElement const& element,
+                        TrayPropertyTai property,
+                        winrt::Windows::Foundation::IInspectable const& value) {
+  if (!g_trayOriginalsTai || !IsTrayPropertySetByModTai(property)) return;
+  auto& originals = *g_trayOriginalsTai;
+  try {
+    const auto dependencyProperty = GetTrayDependencyPropertyTai(property);
+    const uintptr_t identity = ObjectIdentityTai(element);
+    const bool saved = std::any_of(
+        originals.begin(), originals.end(), [&](auto const& original) {
+          return original.property == property &&
+                 original.elementIdentity == identity && original.element.get();
+        });
+    if (!saved) {
+      std::erase_if(originals,
+                    [](auto const& original) { return !original.element.get(); });
+      originals.push_back({property, identity, winrt::make_weak(element),
+                           element.ReadLocalValue(dependencyProperty)});
+    }
+    element.SetValue(dependencyProperty, value);
+  } catch (...) {
+    Wh_Log(L"[Tray] setting a size failed: %08X", winrt::to_hresult());
+  }
+}
+// Puts Windows' values back where the settings no longer ask for the mod's.
+void RestoreTrayPropertiesTai() {
+  if (!g_trayOriginalsTai) return;
+  std::erase_if(*g_trayOriginalsTai, [](auto const& original) {
+    if (IsTrayPropertySetByModTai(original.property)) return false;
+    try {
+      if (auto element = original.element.get()) {
+        RestoreLocalValueTai(element,
+                             GetTrayDependencyPropertyTai(original.property),
+                             original.value);
+      }
+    } catch (...) {
+      Wh_Log(L"[Tray] restoring a size failed: %08X", winrt::to_hresult());
+    }
+    return true;
+  });
+}
 void ChangeControlCenterIconSize(FrameworkElement const& systemTrayFrameGrid) {
-  if (!g_settings.userDefinedStyleTrayArea) return;
+  if (!g_settings.userDefinedTrayIconSize) return;
+  const auto trayIconSize = winrt::box_value(static_cast<double>(g_settings.userDefinedTrayIconSize));
   if (auto ControlCenterButton = FindChildByName(systemTrayFrameGrid, L"ControlCenterButton")) {
     if (auto innerGrid = FindChildByClassName(ControlCenterButton, L"Windows.UI.Xaml.Controls.Grid")) {
       if (auto ContentPresenter = FindChildByName(innerGrid, L"ContentPresenter")) {
         if (auto innerItemPresenter = FindChildByClassName(ContentPresenter, L"Windows.UI.Xaml.Controls.ItemsPresenter")) {
           if (auto innerStackPanel = FindChildByClassName(innerItemPresenter, L"Windows.UI.Xaml.Controls.StackPanel")) {
-            auto userDefinedTrayIconSizeStr = std::to_wstring(g_settings.userDefinedTrayIconSize);
             int childCount = Media::VisualTreeHelper::GetChildrenCount(innerStackPanel);
             for (int i = 0; i < childCount; ++i) {
               auto child = Media::VisualTreeHelper::GetChild(innerStackPanel, i).try_as<FrameworkElement>();
@@ -9306,17 +9537,17 @@ void ChangeControlCenterIconSize(FrameworkElement const& systemTrayFrameGrid) {
               if (!ContainerGridInner) continue;
               if (auto Layer = FindChildByName(ContainerGridInner, L"Underlay")) {
                 if (auto InnerTextBlock = FindChildByName(Layer, L"InnerTextBlock")) {
-                  SetElementPropertyFromString(InnerTextBlock, L"Windows.UI.Xaml.Controls.TextBlock", L"FontSize", userDefinedTrayIconSizeStr);
+                  SetTrayPropertyTai(InnerTextBlock, TrayPropertyTai::IconFontSize, trayIconSize);
                 }
               }
               if (auto Layer = FindChildByName(ContainerGridInner, L"Base")) {
                 if (auto InnerTextBlock = FindChildByName(Layer, L"InnerTextBlock")) {
-                  SetElementPropertyFromString(InnerTextBlock, L"Windows.UI.Xaml.Controls.TextBlock", L"FontSize", userDefinedTrayIconSizeStr);
+                  SetTrayPropertyTai(InnerTextBlock, TrayPropertyTai::IconFontSize, trayIconSize);
                 }
               }
               if (auto Layer = FindChildByName(ContainerGridInner, L"AccentOverlay")) {
                 if (auto InnerTextBlock = FindChildByName(Layer, L"InnerTextBlock")) {
-                  SetElementPropertyFromString(InnerTextBlock, L"Windows.UI.Xaml.Controls.TextBlock", L"FontSize", userDefinedTrayIconSizeStr);
+                  SetTrayPropertyTai(InnerTextBlock, TrayPropertyTai::IconFontSize, trayIconSize);
                 }
               }
             }
@@ -9327,8 +9558,12 @@ void ChangeControlCenterIconSize(FrameworkElement const& systemTrayFrameGrid) {
   }
 }
 void ProcessStackPanelChildren(FrameworkElement const& stackPanel, float const& panelHeight) {
-  if (!g_settings.userDefinedStyleTrayArea) return;
-  auto userDefinedTaskButtonCornerRadius = std::to_wstring(g_settings.userDefinedTaskButtonCornerRadius);
+  if (!g_settings.userDefinedTrayIconSize && !g_settings.userDefinedTrayButtonSize) return;
+  const auto trayIconSize = winrt::box_value(static_cast<double>(g_settings.userDefinedTrayIconSize));
+  const auto trayButtonSize = winrt::box_value(static_cast<double>(g_settings.userDefinedTrayButtonSize));
+  const auto taskbarHeight = winrt::box_value(static_cast<double>(g_settings.userDefinedTaskbarHeight));
+  const double buttonCornerRadius = g_settings.userDefinedTaskButtonCornerRadius;
+  const auto cornerRadius = winrt::box_value(CornerRadius{buttonCornerRadius, buttonCornerRadius, buttonCornerRadius, buttonCornerRadius});
   int childCount = Media::VisualTreeHelper::GetChildrenCount(stackPanel);
   for (int i = 0; i < childCount; ++i) {
     auto child = Media::VisualTreeHelper::GetChild(stackPanel, i).try_as<FrameworkElement>();
@@ -9349,13 +9584,12 @@ void ProcessStackPanelChildren(FrameworkElement const& stackPanel, float const& 
     if (!image) continue;
     auto imageCtrl = image.try_as<winrt::Windows::UI::Xaml::Controls::Image>();
     if (!imageCtrl) continue;
-    if (g_settings.userDefinedStyleTrayArea) {
-      child.Width(g_settings.userDefinedTrayButtonSize);
-      child.Height(g_settings.userDefinedTaskbarHeight);
-      SetElementPropertyFromString(containerGrid, L"Windows.UI.Xaml.Controls.Grid", L"CornerRadius", userDefinedTaskButtonCornerRadius);
-      image.Width(g_settings.userDefinedTrayIconSize);
-      image.Height(g_settings.userDefinedTrayIconSize);
-    }
+    // Fork addition: see TrayOriginalTai.
+    SetTrayPropertyTai(child, TrayPropertyTai::ButtonWidth, trayButtonSize);
+    SetTrayPropertyTai(child, TrayPropertyTai::ButtonHeight, taskbarHeight);
+    SetTrayPropertyTai(containerGrid, TrayPropertyTai::ButtonCornerRadius, cornerRadius);
+    SetTrayPropertyTai(image, TrayPropertyTai::IconWidth, trayIconSize);
+    SetTrayPropertyTai(image, TrayPropertyTai::IconHeight, trayIconSize);
   }
 }
 void StyleNativeDividerElement(winrt::Windows::UI::Xaml::FrameworkElement const& element) {
@@ -9370,7 +9604,7 @@ void StyleNativeDividerElement(winrt::Windows::UI::Xaml::FrameworkElement const&
       visual.Scale({1.0f, g_unloading ? 1.0f : g_settings.userDefinedAppsDividerVerticalScale, 1.0f});
     }
   }
-  PCWSTR originalHex = Wh_GetStringSetting(L"TaskbarBorderColorHex");
+  PCWSTR originalHex = Wh_GetStringSetting(L"Lines.TaskbarBorderColorHex");
   PCWSTR hex = originalHex;
   if (!hex || *hex == L'\0') {
     hex = L"#ffffff";
@@ -10502,6 +10736,7 @@ struct ChildLayoutObservationTai {
   bool hasValidRect{false};
   bool hasValidRootRect{false};
   bool isStartButton{false};
+  bool isParked{false};
 };
 struct ChildrenLayoutMeasurementTai {
   std::vector<ChildLayoutObservationTai> children;
@@ -10551,6 +10786,7 @@ ChildrenLayoutMeasurementTai CaptureChildrenLayoutTai(
     // and the row measurement go through and judge by position themselves.
     const auto offset = observation.element.ActualOffset();
     if (std::isfinite(offset.x) && offset.x < -kLayoutToleranceDip) {
+      observation.isParked = true;
       measurement.visualChildCount--;
       measurement.parkedChildCount++;
     } else if (observation.className != L"Taskbar.AugmentedEntryPointButton") {
@@ -10600,6 +10836,13 @@ void RefreshChildrenLayoutMeasurementTai(
   for (auto& observation : measurement->children) {
     observation.hasValidRect = false;
     observation.hasValidRootRect = false;
+    // Fork addition: a button just parked can still have its place in the row
+    // here, by its transform, and then counted towards the row's width but not
+    // towards the virtual surface's. That left the background and the tray
+    // behind for a moment when two apps were closed right after each other.
+    if (observation.isParked) {
+      continue;
+    }
     try {
       auto transform =
           observation.element.TransformToVisual(boundsRelativeTo);
@@ -11566,103 +11809,104 @@ void UpdateGlobalSettings() {
   std::lock_guard<std::recursive_mutex> settingsLock(g_settingsMutex);
   auto getInt = [&](PCWSTR key) { return Wh_GetIntSetting(key); };
   auto clamp = [](int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; };
-  // Booleans
+  // Fork addition: a setting's name starts with its group's (see
+  // mod-settings.yml).
   // TaskItemsAlignment picks where the task buttons sit: at the bar's left edge
   // (`island`, the previous look) or on the screen's centre (`center`, as
   // Windows' own Center alignment does). The mod follows only this setting; it
   // does not read Windows' own. See ApplyStyle.
-  PCWSTR taskItemsAlignment = Wh_GetStringSetting(L"TaskItemsAlignment");
   g_settings.userDefinedCenterTaskItems =
-      !g_unloading && taskItemsAlignment &&
-      _wcsicmp(taskItemsAlignment, L"center") == 0;
-  if (taskItemsAlignment) {
-    Wh_FreeStringSetting(taskItemsAlignment);
-  }
+      !g_unloading &&
+      IsSettingOptionTai(L"Buttons.TaskItemsAlignment", L"center");
   // TaskbarWidthPercent pins the bar's width, as a share of each screen's
   // width, instead of letting the content (buttons, tray and TrayTaskGap)
   // decide it. 0 keeps the automatic width. See ApplyStyle.
-  g_settings.userDefinedTaskbarWidthPercent = clamp(getInt(L"TaskbarWidthPercent"), 0, 100);
-  g_settings.userDefinedFlatTaskbarBottomCorners = (getInt(L"FlatTaskbarBottomCorners") != 0);
-  g_settings.userDefinedFullWidthTaskbarBackground = (getInt(L"FullWidthTaskbarBackground") != 0) || g_unloading;
-  if (g_settings.userDefinedFullWidthTaskbarBackground) g_settings.userDefinedFlatTaskbarBottomCorners = true;
-  g_settings.userDefinedIgnoreShowDesktopButton = (getInt(L"IgnoreShowDesktopButton") != 0);
-  g_settings.userDefinedTrayAreaDivider = (getInt(L"TrayAreaDivider") != 0) && !g_unloading;
-  g_settings.userDefinedStyleTrayArea = (getInt(L"StyleTrayArea") != 0);
-  g_settings.userDefinedAlignFlyoutInner = (getInt(L"AlignFlyoutInner") != 0);
-  g_settings.userDefinedNotificationCenterPrimaryOnly = (getInt(L"NotificationCenterPrimaryOnly") != 0);
-  g_settings.userDefinedAutoHideShowUnderTaskbarOnly = (getInt(L"AutoHideShowUnderTaskbarOnly") != 0) && !g_unloading;
-  g_settings.userDefinedAutoHideOnlyWhenCovered = (getInt(L"AutoHideOnlyWhenCovered") != 0);
-  g_settings.userDefinedCustomizeTaskbarBackground = (getInt(L"CustomizeTaskbarBackground") != 0);
-  g_settings.userDefinedDisableCustomBlurBackground = (getInt(L"DisableCustomBlurBackground") != 0);
+  g_settings.userDefinedTaskbarWidthPercent = clamp(getInt(L"Size.TaskbarWidthPercent"), 0, 100);
+  // Fork addition: TaskbarStyle, BackgroundStyle and NotificationCenter each
+  // took the place of two on/off settings, whose flags they set.
+  g_settings.userDefinedFullWidthTaskbarBackground = g_unloading || IsSettingOptionTai(L"Size.TaskbarStyle", L"fullWidth");
+  g_settings.userDefinedFlatTaskbarBottomCorners =
+      g_settings.userDefinedFullWidthTaskbarBackground ||
+      IsSettingOptionTai(L"Size.TaskbarStyle", L"docked");
+  g_settings.userDefinedIgnoreShowDesktopButton = (getInt(L"Tray.IgnoreShowDesktopButton") != 0);
+  g_settings.userDefinedTrayAreaDivider = (getInt(L"Lines.TrayAreaDivider") != 0) && !g_unloading;
+  g_settings.userDefinedAlignFlyoutInner = (getInt(L"Flyouts.AlignFlyoutInner") != 0);
+  // Whether it is moved at all is read with the other Start button position
+  // settings (see start_button_position.py).
+  g_settings.userDefinedNotificationCenterPrimaryOnly = IsSettingOptionTai(L"Flyouts.NotificationCenter", L"primaryOnly");
+  g_settings.userDefinedAutoHideShowUnderTaskbarOnly = (getInt(L"AutoHide.AutoHideShowUnderTaskbarOnly") != 0) && !g_unloading;
+  g_settings.userDefinedAutoHideOnlyWhenCovered = (getInt(L"AutoHide.AutoHideOnlyWhenCovered") != 0);
+  g_settings.userDefinedCustomizeTaskbarBackground = !IsSettingOptionTai(L"Background.BackgroundStyle", L"none");
+  g_settings.userDefinedDisableCustomBlurBackground = IsSettingOptionTai(L"Background.BackgroundStyle", L"solid");
   // Fork addition: see OpenPopupLogFileTai.
   g_logFlyoutPlacementTai.store(getInt(L"LogFlyoutPlacement") != 0,
                                 std::memory_order_relaxed);
-  PCWSTR appsDividerAlignment = Wh_GetStringSetting(L"AppsDividerAlignment");
-  g_settings.userDefinedDividerLeftAligned =
-      appsDividerAlignment && _wcsicmp(appsDividerAlignment, L"left") == 0;
-  if (appsDividerAlignment) {
-    Wh_FreeStringSetting(appsDividerAlignment);
-  }
+  g_settings.userDefinedDividerLeftAligned = IsSettingOptionTai(L"Lines.AppsDividerAlignment", L"left");
   // Gaps & Padding (non-negative)
-  g_settings.userDefinedTrayTaskGap = g_unloading ? 0 : std::max(0, getInt(L"TrayTaskGap"));
-  g_settings.userDefinedTaskbarBackgroundHorizontalPadding = g_unloading ? 0 : std::max(0, getInt(L"TaskbarBackgroundHorizontalPadding"));
+  g_settings.userDefinedTrayTaskGap = g_unloading ? 0 : std::max(0, getInt(L"Tray.TrayTaskGap"));
+  g_settings.userDefinedTaskbarBackgroundHorizontalPadding = g_unloading ? 0 : std::max(0, getInt(L"Size.TaskbarBackgroundHorizontalPadding"));
   // Offset Y (negative up; non-positive settings sit on the screen edge)
-  const int offsetY = std::max(-2, getInt(L"TaskbarOffsetY"));
+  const int offsetY = std::max(-2, getInt(L"Size.TaskbarOffsetY"));
   g_settings.userDefinedTaskbarOffsetY =
       (g_unloading || g_settings.userDefinedFlatTaskbarBottomCorners)
           ? 0
           : -offsetY;
   // Height & Sizes
-  int h = ClampInt(abs(ReadPositiveIntSettingOrDefault(L"TaskbarHeight", kDefaultTaskbarHeight)),
+  int h = ClampInt(abs(ReadPositiveIntSettingOrDefault(L"Size.TaskbarHeight", kDefaultTaskbarHeight)),
                    kMinTaskbarHeight,
                    kMaxTaskbarHeight);
   g_settings.userDefinedTaskbarHeight = g_unloading ? kSystemMediumTaskbarButtonSize : h;
-  int taskbarButtonSize = ClampInt(abs(ReadPositiveIntSettingOrDefault(L"TaskbarButtonSize", kDefaultTaskbarButtonSize)),
+  int taskbarButtonSize = ClampInt(abs(ReadPositiveIntSettingOrDefault(L"Buttons.TaskbarButtonSize", kDefaultTaskbarButtonSize)),
                                    kMinTaskbarButtonSize,
                                    kMaxTaskbarButtonSize);
   g_settings.userDefinedTaskbarButtonSize = g_unloading ? kSystemMediumTaskbarButtonSize : taskbarButtonSize;
   const int maxTaskbarIconSize =
       GetMaxTaskbarIconSizeForLayout(static_cast<int>(g_settings.userDefinedTaskbarHeight),
                                      static_cast<int>(g_settings.userDefinedTaskbarButtonSize));
-  int taskbarIconSize = ClampInt(abs(ReadPositiveIntSettingOrDefault(L"TaskbarIconSize", kDefaultTaskbarIconSize)),
+  int taskbarIconSize = ClampInt(abs(ReadPositiveIntSettingOrDefault(L"Buttons.TaskbarIconSize", kDefaultTaskbarIconSize)),
                                  kMinTaskbarIconSize,
                                  maxTaskbarIconSize);
   g_settings.userDefinedTaskbarIconSize = g_unloading ? kSystemMediumTaskbarIconSize : taskbarIconSize;
-  g_settings.userDefinedTrayIconSize = std::max(kMinTrayIconSize, getInt(L"TrayIconSize"));
-  g_settings.userDefinedTrayButtonSize = std::max(kMinTrayButtonSize, getInt(L"TrayButtonSize"));
+  // Fork addition: 0 leaves the size to Windows. See TrayOriginalTai.
+  auto getTraySize = [&](PCWSTR key, int smallest) {
+    const int size = g_unloading ? 0 : getInt(key);
+    return size > 0 ? std::max(smallest, size) : 0;
+  };
+  g_settings.userDefinedTrayIconSize = getTraySize(L"Tray.TrayIconSize", kMinTrayIconSize);
+  g_settings.userDefinedTrayButtonSize = getTraySize(L"Tray.TrayButtonSize", kMinTrayButtonSize);
   // Corner radii
-  float tcr = float(fmax(0.0f, getInt(L"TaskbarCornerRadius")));
+  float tcr = float(fmax(0.0f, getInt(L"Size.TaskbarCornerRadius")));
   tcr = fmin(tcr, g_settings.userDefinedTaskbarHeight / 2.0f);
   g_settings.userDefinedTaskbarCornerRadius = g_unloading ? 0.0f : tcr;
-  int btnCr = clamp(abs(getInt(L"TaskButtonCornerRadius")), 0, g_settings.userDefinedTaskbarHeight / 2);
+  int btnCr = clamp(abs(getInt(L"Buttons.TaskButtonCornerRadius")), 0, g_settings.userDefinedTaskbarHeight / 2);
   g_settings.userDefinedTaskButtonCornerRadius = g_unloading ? 0 : btnCr;
   // Opacities & tints (0–100)
-  int bgOp = clamp(abs(getInt(L"TaskbarBackgroundOpacity")), 0, 100);
+  int bgOp = clamp(abs(getInt(L"Background.TaskbarBackgroundOpacity")), 0, 100);
   g_settings.userDefinedTaskbarBackgroundOpacity = bgOp;
-  g_settings.userDefinedTaskbarBackgroundTint = clamp(abs(getInt(L"TaskbarBackgroundTint")), 0, 100);
-  g_settings.userDefinedTaskbarBackgroundLuminosity = clamp(abs(getInt(L"TaskbarBackgroundLuminosity")), 0, 100);
-  g_settings.userDefinedTaskbarBackgroundBlurAmount = clamp(abs(getInt(L"TaskbarBackgroundBlurAmount")), 0, 100);
-  g_settings.userDefinedTaskbarBackgroundTintSaturation = clamp(abs(getInt(L"TaskbarBackgroundTintSaturation")), 0, 500);
-  g_settings.userDefinedTaskbarBackgroundInversion = clamp(abs(getInt(L"TaskbarBackgroundInversion")), 0, 100);
-  PCWSTR bgTintColor = Wh_GetStringSetting(L"TaskbarBackgroundTintColor");
+  g_settings.userDefinedTaskbarBackgroundTint = clamp(abs(getInt(L"Background.TaskbarBackgroundTint")), 0, 100);
+  g_settings.userDefinedTaskbarBackgroundLuminosity = clamp(abs(getInt(L"Background.TaskbarBackgroundLuminosity")), 0, 100);
+  g_settings.userDefinedTaskbarBackgroundBlurAmount = clamp(abs(getInt(L"Background.TaskbarBackgroundBlurAmount")), 0, 100);
+  g_settings.userDefinedTaskbarBackgroundTintSaturation = clamp(abs(getInt(L"Background.TaskbarBackgroundTintSaturation")), 0, 500);
+  g_settings.userDefinedTaskbarBackgroundInversion = clamp(abs(getInt(L"Background.TaskbarBackgroundInversion")), 0, 100);
+  PCWSTR bgTintColor = Wh_GetStringSetting(L"Background.TaskbarBackgroundTintColor");
   g_settings.userDefinedTaskbarBackgroundTintColor = (bgTintColor && *bgTintColor) ? bgTintColor : L"{ThemeResource CardStrokeColorDefaultSolid}";
   if (bgTintColor) {
     Wh_FreeStringSetting(bgTintColor);
   }
-  PCWSTR bgFallbackColor = Wh_GetStringSetting(L"TaskbarBackgroundFallbackColor");
+  PCWSTR bgFallbackColor = Wh_GetStringSetting(L"Background.TaskbarBackgroundFallbackColor");
   g_settings.userDefinedTaskbarBackgroundFallbackColor = (bgFallbackColor && *bgFallbackColor) ? bgFallbackColor : L"{ThemeResource CardStrokeColorDefaultSolid}";
   if (bgFallbackColor) {
     Wh_FreeStringSetting(bgFallbackColor);
   }
   // Border opacity: 0–255
-  int bOp = clamp(abs(getInt(L"TaskbarBorderOpacity")), 0, 100);
+  int bOp = clamp(abs(getInt(L"Lines.TaskbarBorderOpacity")), 0, 100);
   g_settings.userDefinedTaskbarBorderOpacity = uint8_t(round(bOp * 2.55f));
   // Border thickness: 0.0–10.0 (10% of [0–100])
-  g_settings.userDefinedTaskbarBorderThickness = g_unloading ? 0.0f : (clamp(abs(getInt(L"TaskbarBorderThickness")), 0, 100) * 0.1f);
-  g_settings.userDefinedAppsDividerThickness = g_unloading ? 0.0f : (clamp(abs(getInt(L"AppsDividerThickness")), 0, 100) * 0.1f);
-  g_settings.userDefinedAppsDividerVerticalScale = g_unloading ? 0.0f : (clamp(abs(getInt(L"AppsDividerVerticalScale")), 0, 100) / 100.0f);
+  g_settings.userDefinedTaskbarBorderThickness = g_unloading ? 0.0f : (clamp(abs(getInt(L"Lines.TaskbarBorderThickness")), 0, 100) * 0.1f);
+  g_settings.userDefinedAppsDividerThickness = g_unloading ? 0.0f : (clamp(abs(getInt(L"Lines.AppsDividerThickness")), 0, 100) * 0.1f);
+  g_settings.userDefinedAppsDividerVerticalScale = g_unloading ? 0.0f : (clamp(abs(getInt(L"Lines.AppsDividerVerticalScale")), 0, 100) / 100.0f);
   // Border color
-  PCWSTR originalHex = Wh_GetStringSetting(L"TaskbarBorderColorHex");
+  PCWSTR originalHex = Wh_GetStringSetting(L"Lines.TaskbarBorderColorHex");
   PCWSTR hex = originalHex;
   if (!hex || *hex == L'\0') {
     hex = L"#ffffff";
@@ -11679,7 +11923,7 @@ void UpdateGlobalSettings() {
     Wh_FreeStringSetting(originalHex);
   }
   // String list
-  PCWSTR dividerAppNames = Wh_GetStringSetting(L"DividedAppNames");
+  PCWSTR dividerAppNames = Wh_GetStringSetting(L"Lines.DividedAppNames");
   CompileDividedAppPatternsTai(SplitAndTrim(dividerAppNames));
   if (dividerAppNames) {
     Wh_FreeStringSetting(dividerAppNames);
@@ -11692,9 +11936,7 @@ bool HasInvalidSettings() {
   if ((int)g_settings.userDefinedTaskbarOffsetY < -2 && !g_settings.userDefinedFlatTaskbarBottomCorners) return true;
   if (g_settings.userDefinedTaskbarHeight < kMinTaskbarHeight || g_settings.userDefinedTaskbarHeight > kMaxTaskbarHeight) return true;
   if (g_settings.userDefinedTaskbarIconSize <= 0) return true;
-  if (g_settings.userDefinedTrayIconSize <= 0) return true;
   if (g_settings.userDefinedTaskbarButtonSize <= 0) return true;
-  if (g_settings.userDefinedTrayButtonSize <= 0) return true;
   if (g_settings.userDefinedTaskbarCornerRadius < 0.0f || g_settings.userDefinedTaskbarCornerRadius > (g_settings.userDefinedTaskbarHeight / 2.0f)) return true;
   if (g_settings.userDefinedTaskButtonCornerRadius < 0 || g_settings.userDefinedTaskButtonCornerRadius > (g_settings.userDefinedTaskbarHeight / 2)) return true;
   if (g_settings.userDefinedTaskbarBackgroundOpacity > 100) return true;
@@ -11734,7 +11976,6 @@ void LogAllSettings() {
   Wh_Log(L"setting %d %s", g_settings.userDefinedCenterTaskItems ? 1 : 0, L"userDefinedCenterTaskItems");
   Wh_Log(L"setting %d %s", g_settings.userDefinedTaskbarWidthPercent, L"userDefinedTaskbarWidthPercent");
   Wh_Log(L"setting %d %s", g_settings.userDefinedIgnoreShowDesktopButton ? 1 : 0, L"userDefinedIgnoreShowDesktopButton");
-  Wh_Log(L"setting %d %s", g_settings.userDefinedStyleTrayArea ? 1 : 0, L"userDefinedStyleTrayArea");
   Wh_Log(L"setting %d %s", g_settings.userDefinedTrayAreaDivider ? 1 : 0, L"userDefinedTrayAreaDivider");
   Wh_Log(L"setting %d %s", g_settings.borderColorR, L"borderColorR");
   Wh_Log(L"setting %d %s", g_settings.borderColorG, L"borderColorG");
@@ -12692,7 +12933,7 @@ CActionCenterExperienceManager_GetViewPosition_t
 // still runs at uncloak; keep the two in step. Only the horizontal position
 // changes, as there, and the same cases are left alone: a flyout that does not
 // hang from the top of its monitor (the y != 0 check there), and secondary
-// monitors under NotificationCenterPrimaryOnly.
+// monitors when it is moved on the main display only.
 static void PlaceNotificationCenterViewRectTai(RECT* rect) {
   if (g_unloading ||
       !g_settings_startbuttonposition.MoveFlyoutNotificationCenter) {
@@ -12829,7 +13070,7 @@ static bool MonitorHasTaskbarTai(HMONITOR monitor) {
 HRESULT WINAPI ImmersiveMonitorHelper_AdjustMonitorConnectedIfNeeded_Hook(
     void* pThis) {
   if (!g_unloading && ImmersiveMonitorHelper_ConnectToMonitor_Original &&
-      Wh_GetIntSetting(L"StartMenuOnActiveMonitor")) {
+      Wh_GetIntSetting(L"Flyouts.StartMenuOnActiveMonitor")) {
     HMONITOR monitor = GetMonitorInUseTai();
     MONITORINFOEXW monitorInfo{};
     monitorInfo.cbSize = sizeof(monitorInfo);
@@ -13351,7 +13592,7 @@ static void MoveTrayContextMenuAnchorTai(winrt::Windows::Foundation::Point& posi
   if (g_unloading ||
       (taskbarLocation != kTaskbarLocationTopTai &&
        taskbarLocation != kTaskbarLocationBottomTai) ||
-      Wh_GetIntSetting(L"MoveTrayContextMenus") == 0) {
+      Wh_GetIntSetting(L"Flyouts.MoveTrayContextMenus") == 0) {
     return;
   }
   ContextMenuTaskbarTai taskbar;
@@ -14618,6 +14859,8 @@ bool ApplyStyle(FrameworkElement const& xamlRootContent, std::wstring monitorNam
     Wh_Log(L"Error: clipHeight<=0");
     return false;
   }
+  // Fork addition: see TrayOriginalTai.
+  RestoreTrayPropertiesTai();
   ProcessStackPanelChildren(stackPanel, clipHeight);
   ChangeControlCenterIconSize(systemTrayFrameGrid);
   auto trayOverflowArrowNotifyIconStack = FindChildByName(systemTrayFrameGrid, L"NotifyIconStack");
@@ -15027,10 +15270,10 @@ BOOL WINAPI SetWindowPos_Hook(HWND hWnd, HWND hWndInsertAfter, int X, int Y, int
   // Fork addition: see g_languageIndicatorCentersXDip.
   if (isInputSwitch && !(uFlags & SWP_NOMOVE) &&
       processId == GetCurrentProcessId() &&
-      Wh_GetIntSetting(L"MoveFlyoutKeyboardLayout") != 0) {
+      Wh_GetIntSetting(L"Flyouts.MoveFlyoutKeyboardLayout") != 0) {
     X = PlaceInputSwitchFlyoutXTai(hWnd, X, Y, cx, cy, uFlags);
   }
-  if (isControlCenter && Wh_GetIntSetting(L"MoveFlyoutControlCenter") != 0 &&
+  if (isControlCenter && Wh_GetIntSetting(L"Flyouts.MoveFlyoutControlCenter") != 0 &&
       _wcsicmp(GetProcessExeName(processId).c_str(), L"ShellHost.exe") == 0) {
     HMONITOR monitor = MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST);
     if (!monitor) {
@@ -15052,7 +15295,7 @@ BOOL WINAPI SetWindowPos_Hook(HWND hWnd, HWND hWndInsertAfter, int X, int Y, int
       }
       float dpiScale = static_cast<float>(monitorDpiX) / 96.0f;
       const int flyoutInnerPaddingPx = GetFlyoutInnerPaddingPx(dpiScale);
-      X = static_cast<int>(lastRecordedTrayRightMostEdgeForMonitor * dpiScale + flyoutInnerPaddingPx - (Wh_GetIntSetting(L"AlignFlyoutInner") ? cx : (cx / 2.0f)));
+      X = static_cast<int>(lastRecordedTrayRightMostEdgeForMonitor * dpiScale + flyoutInnerPaddingPx - (Wh_GetIntSetting(L"Flyouts.AlignFlyoutInner") ? cx : (cx / 2.0f)));
       Wh_Log(L"[SetWindowPos] New X %d", X);
     } else {
       Wh_Log(L"[SetWindowPos] No reference state for monitor %s", monitorName.c_str());
@@ -15311,9 +15554,10 @@ void Wh_ModBeforeUninit() {
   HWND hTaskbarWnd = FindCurrentProcessTaskbarWnd();
   if (hTaskbarWnd && IsWindow(hTaskbarWnd)) {
     // Fork addition: like ApplySettings, plus the restore of the tray item's
-    // transform (see TrayItemTransformTrackerTai) and of the background fill
-    // (see BackgroundFillOriginalTai) in the same taskbar thread callback, so
-    // no frame is drawn in between.
+    // transform (see TrayItemTransformTrackerTai), of the background fill
+    // (see BackgroundFillOriginalTai) and of the tray sizes (see
+    // TrayOriginalTai) in the same taskbar thread callback, so no frame is
+    // drawn in between.
     RunFromWindowThread(
         hTaskbarWnd,
         [](void*) {
@@ -15323,6 +15567,9 @@ void Wh_ModBeforeUninit() {
           RestoreTrayItemTransformsTai();
           RestoreTaskButtonIconsTai();
           RestoreBackgroundFillOriginalsTai();
+          // Both tray sizes count as 0 while the mod unloads.
+          RestoreTrayPropertiesTai();
+          g_trayOriginalsTai.reset();
         },
         nullptr);
   }

@@ -27,10 +27,26 @@ instead: https://github.com/DarkionAvey/windhawk-taskbar-centered-condensed/issu
 > TAI. It now has its own, `taskbar-dock-like-vo`, so Windhawk keeps the two
 > apart. **If TAI is already installed** (the original or an earlier build of
 > this fork), update it the usual way: open it in Windhawk, click **Edit**,
-> paste the new code over it and compile. Windhawk moves it to the new ID and
-> keeps your settings. Don't install it with **Create a new mod** while the
-> old one is there: you would get two copies, and this one stays off until
-> the old one is removed or disabled. See *How to Install* below.
+> paste the new code over it and compile. Windhawk moves it to the new ID.
+> Don't install it with **Create a new mod** while the old one is there: you
+> would get two copies, and this one stays off until the old one is removed
+> or disabled. See *How to Install* below.
+>
+> ### New setting names since 1.5.295
+>
+> The settings are in groups now, which gave them new names. After an update
+> from an earlier build, or from the original TAI, they start at their
+> defaults. Your old values are still stored. To bring them over, update the
+> mod, then run this in PowerShell:
+>
+> ```powershell
+> irm https://raw.githubusercontent.com/vitaliiorlov/windhawk-taskbar-centered-condensed/main/tools/convert-settings.ps1 | iex
+> ```
+>
+> [The script](https://github.com/vitaliiorlov/windhawk-taskbar-centered-condensed/blob/main/tools/convert-settings.ps1)
+> changes nothing itself: it copies your old values as text, with the new
+> names. Then open the mod's **Settings** in Windhawk, switch to **Textual
+> mode**, replace everything with the copied text and save.
 >
 > ### Building
 >
@@ -72,7 +88,8 @@ features.
 3. Open **WindHawk** and navigate to: `Explore` → `Create a new mod`.
    **Already have TAI** (the original or an earlier build of this fork)? Open
    it in Windhawk and click **Edit** instead: pasting over it moves it to this
-   fork's mod ID and keeps your settings.
+   fork's mod ID. To keep your settings from a build before 1.5.295, see *New
+   setting names since 1.5.295* above.
 4. Press `Ctrl+A` to select all, then `Ctrl+V` to paste.
 5. Click **Compile Mod** button on the top left corner.
 6. Change the mod's settings to fit your preference.
@@ -121,50 +138,83 @@ modify the source files in the `mod-parts` directory.
 
 # Options
 
+### Size and shape
+
 | Property | Name | Description | Accepted values |
 | --- | --- | --- | --- |
-| `TaskbarHeight` | Taskbar height | Set the height of the taskbar. Default is 74 | Non-negative integer |
-| `TaskbarIconSize` | Taskbar icon size | Set the width and height of taskbar icons. Values below 8 are clamped to 8; values above the current taskbar/button size are clamped to fit. Default is 42 | Non-negative integer |
-| `TaskbarButtonSize` | Taskbar button size | Set the size (width and height) of taskbar buttons. Default is 72 | Non-negative integer |
-| `TaskbarOffsetY` | Taskbar vertical offset | Move the taskbar up or down. Padding of the same value is applied to the top. Default is 6 | Non-negative integer |
-| `TrayTaskGap` | Tray task gap | Adjust the space between the task area and the tray area. Default is 10 | Non-negative integer |
-| `TaskbarBackgroundHorizontalPadding` | Taskbar background horizontal padding | Set the horizontal padding on both sides of the taskbar background. Default is 2 | Non-negative integer |
-| `FullWidthTaskbarBackground` | Full-width taskbar background | When enabled, the taskbar background fills the entire width of the screen, similar to the default Windows behavior. Default is off | Boolean (true/false) |
-| `TaskItemsAlignment` | Task item alignment | Centred keeps the task buttons in the middle of the screen, like Windows' own Center alignment. Default is left edge |  |
-| `TaskbarWidthPercent` | Taskbar width (%) | Width of the bar as a percentage of each screen's width, or 0 to fit its content. Never narrower than the buttons and tray. Default is 0 | Non-negative integer |
-| `IgnoreShowDesktopButton` | Ignore "Show Desktop" button | When enabled, the "Show Desktop" button is ignored in width calculations. Default is off | Boolean (true/false) |
-| `TaskbarCornerRadius` | Taskbar corner radius | Controls how rounded the taskbar corners appear. Default is 22 | Non-negative integer |
-| `TaskButtonCornerRadius` | Task button corner radius | Controls how rounded the corners of individual task buttons are. Default is 18 | Non-negative integer |
-| `FlatTaskbarBottomCorners` | Flat bottom corners | When enabled, the bottom corners of the taskbar will be squared and the taskbar will dock to the screen edge. This overrides the taskbar offset; this is always on with the full-width taskbar background option. Default is off | Boolean (true/false) |
-| `CustomizeTaskbarBackground` | Stylize the taskbar background | When enabled, this mod applies its taskbar background visuals. When disabled, this mod skips all taskbar background changes so other Windhawk mods can provide their own background. Default is on | Boolean (true/false) |
-| `DisableCustomBlurBackground` | Disable custom blur background | When enabled, the WindhawkBlur brush is skipped and only the fallback color is used, producing a solid background. Background blur, tint, tint color, luminosity, saturation, and inversion settings are ignored. This also activates automatically when background tint is 100, background blur amount is 0, or background inversion is 100. Default is off | Boolean (true/false) |
-| `TaskbarBackgroundOpacity` | Background opacity | Adjust the opacity of the taskbar background. 0 = fully transparent, 100 = fully opaque. Default is 100 | Non-negative integer |
-| `TaskbarBackgroundTint` | Background tint | Modify the taskbar tint level. Higher values = more tint. Range 0-100. Default is 0 | Non-negative integer |
-| `TaskbarBackgroundLuminosity` | Background luminosity | Adjust luminosity of the taskbar background. Higher values = more opaque, lower values = more glass-like. Range 0-100. Default is 20 | Non-negative integer |
-| `TaskbarBackgroundBlurAmount` | Background blur amount | WindhawkBlur Gaussian blur amount. Higher values make the taskbar glass blur stronger. Must be non-negative. Default is 30 | Non-negative integer |
-| `TaskbarBackgroundTintColor` | Background tint color | WindhawkBlur tint color. Accepts `#RRGGBB`, `#AARRGGBB`, or {ThemeResource Name}. Default is {ThemeResource CardStrokeColorDefaultSolid}. Use {ThemeResource SystemBaseHighColor} if you want white color when Windows is in dark mode, or black in light mode. | Text |
-| `TaskbarBackgroundTintSaturation` | Background saturation | WindhawkBlur saturation applied before tint. 0 = grayscale, 100 = normal, 200-500 = boosted saturation. Must be non-negative. Default is 200. Max is 500 | Non-negative integer |
-| `TaskbarBackgroundInversion` | Background inversion | Inverts the blurred background behind the taskbar to enhance contrast. 0 = off, 100 = fully inverted. Default is 10 | Non-negative integer |
-| `TaskbarBackgroundFallbackColor` | Background fallback color | Color used when transparency effects or energy saver disable blur, or when the custom blur background is disabled. Accepts `#RRGGBB`, `#AARRGGBB`, or {ThemeResource Name}. Default is {ThemeResource CardStrokeColorDefaultSolid} | Text |
-| `TaskbarBorderOpacity` | Border opacity | Set the opacity of the taskbar border, as well as the app dividers. Range 0-100. Default is 10 | Non-negative integer |
-| `TaskbarBorderColorHex` | Border color (HEX) | Set the color of the taskbar border and app dividers, Hex color as `#RRGGBB`. Default is `#ffffff` | string hex color |
-| `TaskbarBorderThickness` | Taskbar border thickness scale (%) | Set the scale of the taskbar border. Range 0-100. Default is 8 | unsigned int percentage |
-| `AppsDividerThickness` | Apps divider thickness scale (%) | Set the thickness scale of the taskbar dividers. Range 0-100. Default is 8 | unsigned int percentage |
-| `AppsDividerVerticalScale` | Apps divider vertical scale (%) | Set the vertical scale of the taskbar dividers. Range 0-100. Default is 40 | unsigned int percentage |
-| `AppsDividerAlignment` | Choose the side on which the app dividers should appear |  |  |
-| `DividedAppNames` | App names for divider placement | Type partial app names where you'd like a divider to appear. Use ; to separate multiple entries (e.g., Steam; Notepad\+\+; Settings). Case-insensitive and supports regex. | string regex |
-| `TrayAreaDivider` | Tray area divider | When enabled, the tray area will be separated by a divider. Default is off | Boolean (true/false) |
-| `StyleTrayArea` | Modify the tray area appearance | When enabled, the options for tray icon size will take effect. Default is off | Boolean (true/false) |
-| `TrayIconSize` | Tray icon size | Set the width and height of tray icons. Minimum is 15. Default is 15 | Non-negative integer |
-| `TrayButtonSize` | Tray button size | Set the size (width and height) of tray buttons. Minimum is 20. Default is 30 | Non-negative integer |
-| `MoveFlyoutStartMenu` | Move Start Menu with Taskbar | When enabled, the Start and Search menus are moved to align with taskbar size and location. Default is on. | Boolean (true/false) |
-| `MoveFlyoutControlCenter` | Move Control Center with Taskbar | When enabled, the Control Center is moved to align with taskbar size and location. Default is on. | Boolean (true/false) |
-| `MoveFlyoutNotificationCenter` | Move Notification Center with Taskbar | When enabled, the Notification Center is moved to align with taskbar size and location. Default is on. | Boolean (true/false) |
-| `AlignFlyoutInner` | Align flyout windows to the inside of the taskbar | When enabled, the flyout windows will be aligned within the bounds of the taskbar. When off, they will be 50% inside the taskbar bounds. Default is on. | Boolean (true/false) |
-| `NotificationCenterPrimaryOnly` | Notification Center on primary monitor only | When enabled, the Notification Center (the clock/calendar popup) is only repositioned when opened on the primary monitor. On secondary monitors it appears at Windows' native default position. Only affects the Notification Center - Start Menu, Search and Control Center are unaffected. Default is off. | Boolean (true/false) |
-| `MoveFlyoutKeyboardLayout` | Move keyboard layout flyout with Taskbar | When enabled, the keyboard layout flyout (opened by clicking the language indicator or pressing Win+Space) is centered above the language indicator on the taskbar instead of at the right edge of the screen. On a monitor whose taskbar has no language indicator it is centered above the tray instead. Default is on. | Boolean (true/false) |
-| `MoveTrayContextMenus` | Move tray icon menus with Taskbar | When enabled, the right-click menus of the clock and the system tray icons (network, volume, battery, language) open at the right end of the taskbar, lined up with the Notification Center, instead of at the right edge of the screen. Default is on. | Boolean (true/false) |
-| `StartMenuOnActiveMonitor` | Open Start on the monitor in use | When enabled, the Start menu opened with the Win key (or Ctrl+Esc) opens on the monitor of the window you are working in, or the one under the mouse when the desktop or a taskbar has focus, instead of always on the main display. A taskbar's Start button already opens it on that taskbar's monitor. Only monitors with a taskbar are used. Default is on. | Boolean (true/false) |
-| `AutoHideShowUnderTaskbarOnly` | Show an auto-hidden taskbar only from under it | When the taskbar hides automatically, it comes back only when the mouse reaches the screen edge under the taskbar, instead of anywhere along that edge. The rest of the edge is left to the windows behind it. Default is on. | Boolean (true/false) |
-| `AutoHideOnlyWhenCovered` | Hide only when a window covers the taskbar | For the mod "Taskbar auto-hide when maximized". When enabled, windows and notifications beside the taskbar no longer hide it, only those that touch it. Default is on. | Boolean (true/false) |
-| `LogFlyoutPlacement` | Log flyout placement to a file | When enabled, a line is added to windhawk_popup_log.txt in %TEMP% each time the Start menu, Search, a flyout or a taskbar menu is placed, to help diagnose placement bugs. At 1 MB the file is renamed windhawk_popup_log.old.txt and a new one is started. Default is off. | Boolean (true/false) |
+| `Size.TaskbarHeight` | Height | From 44 to 200. Default is 74. | Whole number from 44 to 200 |
+| `Size.TaskbarWidthPercent` | Width (%) | Share of each screen's width, or 0 to fit the buttons and the tray. Never narrower than those. Default is 0. | Whole number from 0 to 100 |
+| `Size.TaskbarStyle` | Style |  | `floating` (Floating, with all corners rounded; the default), `docked` (On the screen edge, with square bottom corners), `fullWidth` (On the screen edge, with the background across the whole screen) |
+| `Size.TaskbarOffsetY` | Gap below the taskbar | Only for the floating style. The same gap is kept above the taskbar. Default is 6. | Whole number, -2 or more |
+| `Size.TaskbarCornerRadius` | Corner radius | 0 is square, half the height is the roundest. Default is 22. | Whole number from 0 to 100 |
+| `Size.TaskbarBackgroundHorizontalPadding` | Space at both ends | Background left of the first button and right of the tray. Default is 2. | Whole number, 0 or more |
+
+### Buttons and icons
+
+| Property | Name | Description | Accepted values |
+| --- | --- | --- | --- |
+| `Buttons.TaskItemsAlignment` | Position |  | `island` (At the left end of the taskbar; the default), `center` (In the middle of the screen) |
+| `Buttons.TaskbarIconSize` | Icon size | At least 8, at most the taskbar's height and the button width. Default is 42. | Whole number from 8 to 200 |
+| `Buttons.TaskbarButtonSize` | Button width | From 44 to 300. Buttons are always as high as the taskbar. Default is 72. | Whole number from 44 to 300 |
+| `Buttons.TaskButtonCornerRadius` | Button corner radius | How rounded the highlight behind an icon is. Default is 18. | Whole number from 0 to 100 |
+
+### Tray
+
+| Property | Name | Description | Accepted values |
+| --- | --- | --- | --- |
+| `Tray.TrayTaskGap` | Gap before the tray | Space between the buttons and the tray. Default is 10. | Whole number, 0 or more |
+| `Tray.TrayIconSize` | Tray icon size | 15 or more, or 0 to keep Windows' own size. Default is 0. | Whole number, 0 or more |
+| `Tray.TrayButtonSize` | Tray button width | 20 or more, or 0 to keep Windows' own width. Only for app icons, not for the clock, network, volume and battery. Default is 0. | Whole number, 0 or more |
+| `Tray.IgnoreShowDesktopButton` | Leave out the "Show desktop" strip | The taskbar then ends before the thin strip at its right end. Default is off. | Boolean (true/false) |
+
+### Background
+
+| Property | Name | Description | Accepted values |
+| --- | --- | --- | --- |
+| `Background.BackgroundStyle` | Style | Left to Windows or another mod, the taskbar's corner radius and border aren't drawn either. | `blur` (Blurred glass; the default), `solid` (Solid color), `none` (Leave it to Windows or another mod) |
+| `Background.TaskbarBackgroundOpacity` | Opacity (%) | 0 is invisible. Default is 100. | Whole number from 0 to 100 |
+| `Background.TaskbarBackgroundFallbackColor` | Solid color | For the solid style. The blurred one uses it while energy saver is on or Windows' transparency effects are off. #RRGGBB, #AARRGGBB or {ThemeResource Name}. | Color, `{ThemeResource CardStrokeColorDefaultSolid}` by default |
+| `Background.TaskbarBackgroundBlurAmount` | Blur | From 0 to 100. 0 shows the solid color instead. Default is 30. | Whole number from 0 to 100 |
+| `Background.TaskbarBackgroundTint` | Tint (%) | How much of the tint color is laid over the blur. 100 shows the solid color instead. Default is 0. | Whole number from 0 to 100 |
+| `Background.TaskbarBackgroundTintColor` | Tint color | #RRGGBB or {ThemeResource Name}. {ThemeResource SystemBaseHighColor} is white in dark mode and black in light mode. | Color, `{ThemeResource CardStrokeColorDefaultSolid}` by default |
+| `Background.TaskbarBackgroundLuminosity` | Luminosity (%) | Evens out the brightness behind the taskbar. Higher looks more solid, lower more like glass. Default is 20. | Whole number from 0 to 100 |
+| `Background.TaskbarBackgroundTintSaturation` | Saturation (%) | 0 is gray, 100 is unchanged, up to 500 is more colorful. Default is 200. | Whole number from 0 to 500 |
+| `Background.TaskbarBackgroundInversion` | Inversion (%) | Inverts the colors behind the taskbar for more contrast. 0 is off, 100 shows the solid color instead. Default is 10. | Whole number from 0 to 100 |
+
+### Border and dividers
+
+| Property | Name | Description | Accepted values |
+| --- | --- | --- | --- |
+| `Lines.TaskbarBorderThickness` | Border thickness | In tenths of a pixel, so 8 is 0.8. 0 is no border; the dividers stay. Default is 8. | Whole number from 0 to 100 |
+| `Lines.TaskbarBorderColorHex` | Color | For the border and the dividers, as #RRGGBB. | Color, `#ffffff` by default |
+| `Lines.TaskbarBorderOpacity` | Opacity (%) | For the border and the dividers. Default is 10. | Whole number from 0 to 100 |
+| `Lines.TrayAreaDivider` | Divider before the tray | Default is off. | Boolean (true/false) |
+| `Lines.DividedAppNames` | Apps with a divider | Names or parts of names, separated by a semicolon. Regular expressions work, and upper or lower case doesn't matter. Example: Steam; Notepad\\+\\+; Settings | Text, empty by default |
+| `Lines.AppsDividerAlignment` | Side of the app's divider |  | `left` (Left of the app), `right` (Right of the app; the default) |
+| `Lines.AppsDividerThickness` | Divider thickness | In tenths of a pixel, so 8 is 0.8. Default is 8. | Whole number from 0 to 100 |
+| `Lines.AppsDividerVerticalScale` | Divider height (%) | Share of the taskbar's height. Default is 40. | Whole number from 0 to 100 |
+
+### Start, flyouts and menus
+
+| Property | Name | Description | Accepted values |
+| --- | --- | --- | --- |
+| `Flyouts.MoveFlyoutStartMenu` | Start and Search open at the Start button | So does the Start button's right-click menu. Default is on. | Boolean (true/false) |
+| `Flyouts.StartMenuOnActiveMonitor` | The Win key opens Start on the monitor in use | The one with the window you are working in, or under the mouse when the desktop or a taskbar has focus. Off is always the main display. Default is on. | Boolean (true/false) |
+| `Flyouts.NotificationCenter` | Notification Center opens |  | `taskbar` (At the taskbar's right end; the default), `primaryOnly` (At the taskbar's right end, on the main display only), `windows` (Where Windows puts it) |
+| `Flyouts.MoveFlyoutControlCenter` | Quick Settings open at the taskbar's right end | The panel with network, volume and battery. Default is on. | Boolean (true/false) |
+| `Flyouts.MoveTrayContextMenus` | Tray and clock menus open at the taskbar's right end | The right-click menus of the clock, network, volume, battery and language. Default is on. | Boolean (true/false) |
+| `Flyouts.MoveFlyoutKeyboardLayout` | The keyboard layout list opens above the language indicator | Above the tray on a monitor without the indicator. Default is on. | Boolean (true/false) |
+| `Flyouts.AlignFlyoutInner` | Keep flyouts inside the taskbar's ends | Off centers Start and Search on the Start button, and Notification Center and Quick Settings on the taskbar's right end. Default is on. | Boolean (true/false) |
+
+### Auto-hide
+
+| Property | Name | Description | Accepted values |
+| --- | --- | --- | --- |
+| `AutoHide.AutoHideShowUnderTaskbarOnly` | Comes back only from under the taskbar | The mouse has to reach the screen edge under the taskbar. Off is anywhere along that edge. Default is on. | Boolean (true/false) |
+| `AutoHide.AutoHideOnlyWhenCovered` | Hides only when a window touches the taskbar | For the mod "Taskbar auto-hide when maximized". Windows and notifications beside the taskbar no longer hide it. Default is on. | Boolean (true/false) |
+
+### Other
+
+| Property | Name | Description | Accepted values |
+| --- | --- | --- | --- |
+| `LogFlyoutPlacement` | Log flyout placement to a file | For finding placement bugs. Adds a line to windhawk_popup_log.txt in %TEMP% each time Start, Search, a flyout or a taskbar menu opens. Default is off. | Boolean (true/false) |

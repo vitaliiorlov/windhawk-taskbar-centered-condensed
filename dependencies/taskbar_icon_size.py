@@ -18,8 +18,7 @@ class TaskbarIconSizeMod(URLProcessor):
         self._hook_loaded_modules_off_the_loading_thread(patch)
 
         return (
-            patch.replace_literal('Wh_GetIntSetting(L"IconSize")', 'Wh_GetIntSetting(L"TaskbarIconSize")')
-            .insert_after_regex(
+            patch.insert_after_regex(
                 r"ExperienceToggleButton_UpdateButtonPadding_t[\s\n]+ExperienceToggleButton_UpdateButtonPadding_Original;",
                 "double GetEffectiveTaskbarButtonTargetWidth();\n"
                 "bool EnsureElementTaskbarButtonWidth(FrameworkElement const& element,\n"
@@ -158,7 +157,6 @@ class TaskbarIconSizeMod(URLProcessor):
                 "\nApplySettingsFromTaskbarThreadGeometryChanged();",
                 in_function="void WINAPI SystemTrayController_UpdateFrameSize_Hook(void* pThis)",
             )
-            .replace_literal('Wh_GetIntSetting(L"TaskbarButtonWidth")', 'Wh_GetIntSetting(L"TaskbarButtonSize")')
             .replace_literal(
                 "STDAPI GetDpiForMonitor",
                 self._build_dpi_prefix(),
@@ -210,13 +208,6 @@ class TaskbarIconSizeMod(URLProcessor):
             .insert_before_regex(
                 re.escape(r"using TaskbarController_UpdateFrameHeight_t = void(WINAPI*)(void* pThis);"),
                 read_patch("tbiconsize_grouping_mode_hook_declaration.cpp") + "\n",
-            )
-            .replace_literal(
-                ' = Wh_GetIntSetting(L"TaskbarHeight");',
-                ' = Wh_GetIntSetting(L"TaskbarHeight") + ((Wh_GetIntSetting(L"FlatTaskbarBottomCorners") || '
-                'Wh_GetIntSetting(L"FullWidthTaskbarBackground"))?0:(abs(Wh_GetIntSetting(L"TaskbarOffsetY"))*2));',
-                count=1,
-                label="expand taskbar height setting",
             )
             .replace_literal(
                 "return g_settings_tbiconsize.iconSize;",
